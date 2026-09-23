@@ -1,8 +1,3 @@
-# /// script
-# dependencies = [
-#   "picongpu"
-# ]
-# ///
 """
 This file is part of PIConGPU.
 Copyright 2026 PIConGPU contributors
@@ -454,7 +449,3 @@ def _run(argv=None):
         questionary.print("You can start your simulation now.")
     else:
         questionary.print("Aborted. Nothing was written.")
-
-
-if __name__ == "__main__":
-    main()

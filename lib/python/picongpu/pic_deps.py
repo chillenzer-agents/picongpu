@@ -1,8 +1,3 @@
-# /// script
-# dependencies = [
-#   "picongpu"
-# ]
-# ///
 """
 This file is part of PIConGPU.
 Copyright 2026 PIConGPU contributors
@@ -29,7 +24,6 @@ import os
 import re
 import shlex
 import subprocess
-import sys
 import tempfile
 from pathlib import Path
 
@@ -272,7 +266,3 @@ def main(argv=None) -> int:
     if args.command == "install":
         return install(script=args.script)
     return check(script=args.script)
-
-
-if __name__ == "__main__":
-    sys.exit(main())

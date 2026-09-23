@@ -11,11 +11,12 @@ License: GPLv3+
 
 Best-effort dependency auto-installation for a PIConGPU preset.
 
-``pic-deps`` is a thin, preset-agnostic driver over the preset's own
-``dependencies_autoinstall.sh`` script. It reads everything from the standard
-``picongpu.rc_params`` discovery mechanism (no ``--preset`` argument), renders a
-sourceable profile, and either runs the script (``install``) or verifies the
-dependency directories the script owns (``check``).
+This module backs the ``picongpu dependencies install`` / ``picongpu
+dependencies check`` subcommands. It is a thin, preset-agnostic driver over the
+preset's own ``dependencies_autoinstall.sh`` script. It reads everything from
+the standard ``picongpu.rc_params`` discovery mechanism (no ``--preset``
+argument), renders a sourceable profile, and either runs the script
+(``install``) or verifies the dependency directories the script owns (``check``).
 
 A user-supplied script can be selected instead of the preset's own with the
 ``pic_deps_script`` runtime configuration parameter or the ``--script``
@@ -49,7 +50,7 @@ __all__ = [
 CUSTOM_SCRIPT_KEY = "pic_deps_script"
 
 _DESC = (
-    "pic-deps -- best-effort dependency auto-installation for a PIConGPU preset\n"
+    "picongpu dependencies -- best-effort dependency auto-installation for a PIConGPU preset\n"
     "\n"
     "Installs (or checks) the compile-time dependencies of the preset named in"
     " the current .picongpurc.toml by running the preset's own"
@@ -121,7 +122,7 @@ def resolve_preset_script(rcp, script=None):
     if not preset:
         raise SystemExit(
             "error: no preset is set in rc_params and no custom dependency installer is configured.\n"
-            "       Run 'picrc-builder' (or set `preset` in your .picongpurc.toml) first,\n"
+            "       Run 'picongpu config build' (or set `preset` in your .picongpurc.toml) first,\n"
             f"       or set `{CUSTOM_SCRIPT_KEY}` to your own dependencies_autoinstall*.sh."
         )
     try:
@@ -139,10 +140,10 @@ def resolve_preset_script(rcp, script=None):
         tried = [preferred.name] if preferred is not None else []
         tried.append(fallback.name)
         raise SystemExit(
-            f"error: preset '{preset_dir}' has no dependency installer script "
-            f"(tried {', '.join(tried)}).\n"
+            f"error: preset '{preset_dir}' has no dependencies_autoinstall.sh "
+            f"(expected {script.name}, tried {', '.join(tried)}).\n"
             f"       Available scripts: {available_text}.\n"
-            "       This preset is not supported by pic-deps."
+            "       This preset is not supported by picongpu dependencies."
         )
     return preset_dir, script
 
@@ -215,7 +216,7 @@ def _print_check(results: list[tuple[str, str, bool]]) -> int:
         print(f"  [{marker:7}] {root} = {where}")
     if missing:
         print(f"\n{len(missing)} of {len(results)} dependencies are missing: {', '.join(missing)}")
-        print("Run 'pic-deps install' to (re)build them, then re-check.")
+        print("Run 'picongpu dependencies install' to (re)build them, then re-check.")
         return 1
     print(f"\nAll {len(results)} dependencies are present.")
     return 0
@@ -252,7 +253,7 @@ def install(script=None) -> int:
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(
-        prog="pic-deps",
+        prog="picongpu dependencies",
         description=_DESC,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )

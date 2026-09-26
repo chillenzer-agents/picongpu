@@ -23,24 +23,24 @@ for alternatives and details).
 Step 2: Build Your Runtime Configuration
 ----------------------------------------
 
-.. literalinclude:: snippets/quickstart/picrc_builder.sh
+.. literalinclude:: snippets/quickstart/picongpu_rc_build.sh
    :language: bash
-   :start-after: BEGIN-PICRC-BUILDER
-   :end-before: END-PICRC-BUILDER
+   :start-after: BEGIN-PICONGPU-RC-BUILD
+   :end-before: END-PICONGPU-RC-BUILD
 
-``picrc-builder`` guides you interactively through writing the
+``picongpu rc build`` guides you interactively through writing the
 ``.picongpurc.toml`` runtime configuration.
 See :ref:`Configuring Your Environment <python_package/foundations/configuring_environment:Configuring Your Environment>`.
 
 Step 3: Install the Dependencies
 --------------------------------
 
-.. literalinclude:: snippets/quickstart/pic_deps_install.sh
+.. literalinclude:: snippets/quickstart/picongpu_dependencies_install.sh
    :language: bash
-   :start-after: BEGIN-PIC-DEPS-INSTALL
-   :end-before: END-PIC-DEPS-INSTALL
+   :start-after: BEGIN-PICONGPU-DEPENDENCIES-INSTALL
+   :end-before: END-PICONGPU-DEPENDENCIES-INSTALL
 
-``pic-deps`` is a best-effort tool to system-specific installation of dependencies and might not be available for all presets.
+``picongpu dependencies`` is a best-effort tool to system-specific installation of dependencies and might not be available for all presets.
 Details on manual dependency installation can be found in the
 :ref:`Dependencies <install-dependencies>` chapter.
 

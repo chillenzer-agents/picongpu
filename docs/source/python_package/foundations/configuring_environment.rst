@@ -19,15 +19,42 @@ At the time of writing, the runtime configuration is used for the following aspe
   * On a specific machine making the correct compilers, libraries, etc. available.
   * For a specific user configuring the correct metadata to facilitate FAIR workflows.
 
-.. _configuring_env_picrc_builder:
+.. _configuring_env_picongpu_tool:
 
-Recommended: The ``picrc-builder`` Tool
----------------------------------------
+Recommended: The ``picongpu`` Command-Line Tool
+-----------------------------------------------
+
+The ``picongpu`` package ships a single general command, ``picongpu``,
+that groups all of its Python-layer tools as subcommands
+(the same interface is available as ``python -m picongpu``):
+
+.. literalinclude:: ../snippets/configuring_environment/picongpu_overview.sh
+   :language: bash
+   :start-after: BEGIN-PICONGPU-OVERVIEW
+   :end-before: END-PICONGPU-OVERVIEW
+
+This replaces the former standalone ``picrc-builder`` and ``pic-deps``
+console scripts;
+the interface is tracked in
+`issue #165 <https://github.com/chillenzer-agents/picongpu/issues/165>`__.
+
+If the package is installed (see :ref:`Running Your Simulation <python_package/foundations/running_simulation:Running Your Simulation>`),
+you can invoke ``picongpu`` directly.
+You can also run it without installing anything
+using the `uv <https://docs.astral.sh/uv/>`__ tool;
+just substitute the subcommand of your choice for ``rc build``:
+
+.. literalinclude:: ../snippets/configuring_environment/picongpu_uv.sh
+   :language: bash
+   :start-after: BEGIN-PICONGPU-UV
+   :end-before: END-PICONGPU-UV
+
+Building a Runtime Configuration
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 In order to streamline the onboarding onto a new system,
-the ``picongpu`` package ships the ``picrc-builder`` tool.
-It guides you interactively through writing a runtime configuration file
-``.picongpurc.toml``:
+``picongpu rc build`` guides you interactively through writing a runtime
+configuration file ``.picongpurc.toml``:
 it lets you pick one of the available presets (see `Presets`_ below)
 and asks for the required parameters as well as any additional fine-tuning.
 Where a preset already pins a required parameter to a concrete, site-provided
@@ -36,15 +63,10 @@ so you can just press enter to accept it.
 This applies only to explicitly registered preset parameters;
 currently that is the ``pic_libs`` directory on ``rosi-hzdr``.
 
-If the package is installed (see :ref:`Running Your Simulation <python_package/foundations/running_simulation:Running Your Simulation>`),
-you can simply run::
-
-  picrc-builder
-
-You can also run it without installing anything
-using the `uv <https://docs.astral.sh/uv/>`__ tool::
-
-  uv run --with=picongpu picrc-builder
+.. literalinclude:: ../snippets/configuring_environment/picongpu_rc_build.sh
+   :language: bash
+   :start-after: BEGIN-PICONGPU-RC-BUILD
+   :end-before: END-PICONGPU-RC-BUILD
 
 The canonical location for the generated file is
 ``$XDG_CONFIG_HOME/picongpu/picongpurc.toml``,
@@ -56,6 +78,60 @@ expands a leading ``~`` in a path you type,
 and creates missing parent directories,
 so you can accept the default and start a simulation right away.
 Other valid locations are described in `The .picongpurc.toml File`_ below.
+
+Inspecting the Resulting Configuration
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Once a runtime configuration is in place,
+``picongpu rc print`` prints the full, resolved ``rc_params`` content as TOML --
+exactly the values the package would use when (re)rendering the profile:
+
+.. literalinclude:: ../snippets/configuring_environment/picongpu_rc_print.sh
+   :language: bash
+   :start-after: BEGIN-PICONGPU-RC-PRINT
+   :end-before: END-PICONGPU-RC-PRINT
+
+This is a convenient way to check which preset was picked up
+and which additional parameters (if any) are still missing.
+
+Entering the Environment
+^^^^^^^^^^^^^^^^^^^^^^^^
+
+``picongpu shell`` drops you into an interactive shell
+with a generated ``picongpu.profile`` sourced,
+so that the compilers, libraries and PIConGPU tools of your configuration
+are available without setting anything up by hand.
+With ``--from`` you can instead source the profile of an existing setup
+directory (``workflow/scripts/picongpu.profile``) or organized run directory
+(a ``picongpu.profile`` at its root) --
+the same profile the workflow generates.
+``shell run <command>`` runs a single command in that environment
+instead of opening an interactive shell:
+
+.. literalinclude:: ../snippets/running_simulation/picongpu_shell.sh
+   :language: bash
+   :start-after: BEGIN-PICONGPU-SHELL
+   :end-before: END-PICONGPU-SHELL
+
+Building the Dependencies
+^^^^^^^^^^^^^^^^^^^^^^^^^
+
+``picongpu dependencies`` is a best-effort driver over your preset's own
+``dependencies_autoinstall.sh``,
+building PIConGPU's compile-time dependencies:
+``install`` runs the script and ``check`` verifies each dependency directory
+it owns.
+This is only available for the presets that ship such a script
+(the cluster presets that build their toolchain from source);
+for presets that rely on system modules it is not needed.
+
+.. literalinclude:: ../snippets/configuring_environment/picongpu_dependencies.sh
+   :language: bash
+   :start-after: BEGIN-PICONGPU-DEPENDENCIES
+   :end-before: END-PICONGPU-DEPENDENCIES
+
+See :ref:`Quick Start <python_package/quickstart:Quick Start>` for where this
+step fits into a first run.
 
 .. _configuring_env_toml_file:
 
@@ -243,7 +319,7 @@ Installing Dependencies on a Local Machine (``bash`` Preset)
 
 The ``bash`` preset is the module-less path for laptops and workstations.
 Its ``pic_libs`` parameter is the writable prefix into which
-``pic-deps`` builds the compile-time dependencies
+``picongpu dependencies`` builds the compile-time dependencies
 (a C++ compiler, CMake >= 3.28, MPI, Boost, HDF5, ADIOS2, openPMD-api, FFTW,
 libpng, c-blosc2 and PNGwriter).
 A minimal runtime configuration therefore names the preset and the prefix:
@@ -269,7 +345,7 @@ the libraries themselves; system packages are only installed for missing
 toolchain basics when a distro package manager is available.
 
 If you prefer Spack or Conda, select the matching local preset variant;
-the same ``pic-deps install`` command as above then runs that variant's
+the same ``picongpu dependencies install`` command as above then runs that variant's
 installer. Both variants are supported local recipes,
 not official upstream installation instructions.
 
@@ -288,17 +364,17 @@ not official upstream installation instructions.
 The Spack variant writes the same per-package ``$PIC_LIBS/<package>/<version>``
 layout as the default recipe, so it uses a separate ``pic_libs`` prefix
 (``$HOME/pic-libs/spack``) to keep the two recipes from accepting each other's
-installs in the presence-only ``pic-deps check``. The Conda variant creates one
+installs in the presence-only ``picongpu dependencies check``. The Conda variant creates one
 conda-forge environment at ``$PIC_LIBS/conda``: the seven library roots point at
 ``$CONDA_PREFIX``, while PNGwriter is built into its own per-package prefix.
 conda-forge may not carry the exact pins; they are used as constraints and the
-installer (and ``pic-deps check``) reports the resolved versions.
+installer (and ``picongpu dependencies check``) reports the resolved versions.
 The Conda profile initializes the manager's shell hook
 (``micromamba`` preferred, then ``conda``) and activates ``$PIC_LIBS/conda``
 whenever that environment exists, so ``PATH``, ``CONDA_PREFIX`` and the
 packages' activation hooks come from the environment itself.
 The ``*_ROOT`` variables and PNGwriter's search paths are still exported
-because ``pic-deps check`` uses them as install guards and CMake's
+because ``picongpu dependencies check`` uses them as install guards and CMake's
 ``find_package`` reads them; PNGwriter is not part of the conda-forge
 environment.
 If no manager is available or the environment does not exist yet,

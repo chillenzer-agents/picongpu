@@ -8,8 +8,8 @@ build-backend = "hatchling.build"
 requires = [ "hatchling>=1.27" ]
 
 [project]
-name = "picongpu"
-version = "0.9.0.dev"
+name = "picongpu-tmp"
+version = "1.0.0rc1"
 description = "Python package for PIConGPU"
 readme = "README.md"
 license = "GPL-3.0-or-later"

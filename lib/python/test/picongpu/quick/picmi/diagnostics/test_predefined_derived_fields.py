@@ -10,13 +10,19 @@ for the class-based predefined particle-to-grid derived fields.
 
 import re
 import tomllib
+from typing import get_args
 
 import pytest
 from pydantic import ValidationError
 
 from picongpu import core, picmi, templates
 from picongpu.picmi import diagnostics as diag
-from picongpu.picmi.diagnostics.field_dump import _BUILTIN_REQUIRED_ATTRIBUTES, _FIELD_NAMES
+from picongpu.picmi.diagnostics.field_dump import (
+    _BUILTIN_REQUIRED_ATTRIBUTES,
+    _DIRECTIONAL_FIELDS,
+    _FIELD_NAMES,
+    AverageableDerivedField,
+)
 from picongpu.picmi.particle_functor import FilteredSpecies, ParticleFilter
 from picongpu.pypicongpu.output.openpmd_plugin import BuiltinFieldSolver, FieldDump, OpenPMDPlugin
 from picongpu.pypicongpu.rendering import Renderer
@@ -205,6 +211,16 @@ class TestRequirements:
             actual = {attribute_type().stored_identifier for attribute_type in attribute_types}
             assert actual == _cpp_requirements(field), field
 
+    def test_average_requirement_mapping_matches_cpp_combined_requirements(self, electrons):
+        # C++ AverageAttribute<T> = CombinedDeriveAttribute<T, Density, ...>, so
+        # its RequiredIdentifiers are the union of T's and Density's.
+        density_requirements = _cpp_requirements("Density")
+        for field in get_args(AverageableDerivedField):
+            direction = "x" if field in _DIRECTIONAL_FIELDS else None
+            diagnostic = diag.AverageDerivedFieldDump(species=electrons, field=field, direction=direction)
+            actual = {attribute.stored_identifier for attribute in diagnostic.get_required_attributes()}
+            assert actual == _cpp_requirements(field) | density_requirements, field
+
     def test_builtin_required_attributes_are_registered_types(self):
         registered_types = set(ATTRIBUTE_REGISTRY.values())
         registered_identifiers = {attribute_type().stored_identifier for attribute_type in registered_types}
@@ -253,6 +269,35 @@ class TestRequirements:
         assert requirements
         assert all(isinstance(requirement, Attribute) for requirement in requirements)
         assert any(isinstance(requirement, MomentumPrev1) for requirement in requirements)
+
+    @pytest.mark.parametrize(
+        "make_diagnostic",
+        [
+            lambda filtered: diag.MacroCounter(species=filtered),
+            # The generic escape hatch has no functor either and must not drop
+            # the filter's requirements just because its own list is empty.
+            lambda filtered: diag.NativeDerivedFieldDump(species=filtered, field="MacroCounter"),
+        ],
+    )
+    def test_empty_requirement_dump_still_registers_filter_requirements(self, make_diagnostic):
+        # MacroCounter needs no stored identifier itself, so its
+        # get_required_attributes() is empty. The filter's requirement must be
+        # registered nevertheless, otherwise the generated particle filter is
+        # ineligible/does not compile.
+        ion = picmi.Species(
+            name="ions",
+            particle_type="C",
+            initial_distribution=picmi.UniformDistribution(density=1e23),
+        )
+        filtered = FilteredSpecies(
+            species=ion,
+            functor=ParticleFilter(name="charged", functor=lambda p: p.get("charge state") > 0),
+        )
+        sim = _simulation([make_diagnostic(filtered)], [ion])
+        sim._register_functor_requirements()
+
+        attributes = {type(attribute) for attribute in ion._evaluate_species_requirements()["attributes"]}
+        assert BoundElectrons in attributes
 
 
 def _converted_simulation(electrons, carbon):
@@ -369,3 +414,25 @@ class TestSerialization:
             species = carbon if field_class is diag.BoundElectronDensity else electrons
             assert field_class(species=species).fieldname in names
         assert "electrons_moving_forward_density" in names
+
+
+def test_e2e_reference_functors_translate():
+    """Every reference functor of the e2e parity suite must translate to C++.
+
+    The e2e suite constructs these functors at import time but only exercises
+    the translation in a compiled simulation. Translating them here turns an
+    invalid accessor name (e.g. ``momentumPrev1`` instead of ``previous
+    momentum``) into an immediate quick-test failure instead of nine e2e
+    setup errors.
+    """
+    import sys
+    from pathlib import Path
+
+    test_root = Path(__file__).resolve().parents[3]
+    if str(test_root) not in sys.path:
+        sys.path.insert(0, str(test_root))
+    from end_to_end.test_predefined_derived_fields import REFERENCE_FUNCTORS
+
+    for field_class, functor in REFERENCE_FUNCTORS.items():
+        translated = functor.get_as_pypicongpu(mode="DerivedField")
+        assert translated.functor_expression, field_class

@@ -148,7 +148,13 @@ class _BuiltinDerivedFieldDump(_FieldDump):
         :class:`BoundElectronDensity`. The mapping mirrors each C++
         ``SpeciesEligibleForSolver`` specialisation.
         """
-        return [attribute_type() for attribute_type in _BUILTIN_REQUIRED_ATTRIBUTES.get(self.field, ())]
+        required = _BUILTIN_REQUIRED_ATTRIBUTES[self.field]
+        if self._average:
+            # C++ AverageAttribute<T> = CombinedDeriveAttribute<T, Density, ...>,
+            # so the stored identifiers of Density (weighting, position) are
+            # required in addition to those of the averaged attribute itself.
+            required = tuple(dict.fromkeys((*required, *_BUILTIN_REQUIRED_ATTRIBUTES["Density"])))
+        return [attribute_type() for attribute_type in required]
 
     def get_builtin_solver(self) -> tuple[str, str]:
         direction = f"<{_DIRECTION_INDEX[self.direction]}>" if self.direction is not None else ""

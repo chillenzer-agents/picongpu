@@ -696,15 +696,21 @@ class Simulation(picmistandard.PICMI_Simulation):
             direct_requirements = (
                 diagnostic.get_required_attributes() if isinstance(diagnostic, _BuiltinDerivedFieldDump) else []
             )
-            if not functors and not direct_requirements:
+            species = getattr(diagnostic, "species", None)
+            species_entries = species if isinstance(species, list) else [species]
+            # A filtered species registers its filter's requirements inside
+            # register_species_walk even when the diagnostic itself declares no
+            # functor/requirements (e.g. MacroCounter, whose native attribute
+            # reads no stored identifier). Do not skip the walk for those.
+            has_filtered_species = any(entry is not None and hasattr(entry, "species") for entry in species_entries)
+            if not functors and not direct_requirements and not has_filtered_species:
                 continue
             # Custom templates may extend speciesAttributes.param, so unknown
             # attribute names must only be rejected when the packaged templates
             # (and hence the Python registry) are authoritative.
             for functor in functors:
                 functor._has_custom_templates = custom_templates
-            species = getattr(diagnostic, "species", None)
-            for one_species in species if isinstance(species, list) else [species]:
+            for one_species in species_entries:
                 if one_species is not None:
                     register_species_walk(one_species, functors, direct_requirements)
 

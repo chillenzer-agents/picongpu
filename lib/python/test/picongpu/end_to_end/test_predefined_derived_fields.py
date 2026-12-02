@@ -16,17 +16,26 @@ cell by cell (NaN-aware).
 
 The reference functors spell out the internal-unit factors
 (``sim.unit.typicalNumParticlesPerMacroParticle()`` and the cell volume) so
-that they match the raw values the C++ attribute stores. All species use
-``particle_shape="other:counter"`` because ``Counter`` and ``MacroCounter``
-override the deposition shape to ``shapes::Counter`` on the C++ side; the
-reference functor uses the species shape and therefore only matches for a
-counter-shaped species.
+that they match the raw values the C++ attribute stores. ``Counter`` and
+``MacroCounter`` override the deposition shape to ``shapes::Counter`` on the
+C++ side; the reference functor uses the species shape, so those two run on a
+dedicated ``particle_shape="other:counter"`` species. All other fields run on
+a species with the code default shape (TSC) to also cover the normal
+species-shape deposition path.
 
 ``BoundElectronDensity`` requires the stored ``boundElectrons`` attribute.
 That attribute is supplied by an ADK field-ionization setup. The Python
 functor interface exposes the ion charge state (``Z - boundElectrons``), not
 the raw stored attribute, so the reference for carbon (``Z == 6``, initial
 ``charge_state == 2``) uses ``6 - charge_state``.
+
+The parity data is written at the initial step 0 output. There,
+``momentumPrev1`` still holds its zero initial value from
+``speciesAttributes.param`` because plugins are notified before the first
+``runOneStep`` (``SimulationHelper.cpp``); the LarmorPower reference and the
+native attribute both read that same stored zero. At later steps
+``MomentumBackup`` refreshes ``momentumPrev1`` as the first stage of a step,
+again before plugins run. The step-0 comparison is therefore valid.
 """
 
 import logging
@@ -34,6 +43,7 @@ from pathlib import Path
 from unittest import TestCase
 
 import numpy as np
+import openpmd_api as opmd
 from sympy import Symbol
 
 from picongpu.picmi import (
@@ -95,7 +105,7 @@ def _cross(lhs, rhs):
 def _larmor_power(particle: MacroParticle):
     """Mirror ``derivedAttributes/LarmorPower.hpp`` exactly."""
     momentum = particle.get("momentum")
-    previous_momentum = particle.get("momentumPrev1")
+    previous_momentum = particle.get("previous momentum")
     charge = particle.get("charge")
     mass = particle.get("mass")
     gamma = particle.get("gamma")
@@ -134,7 +144,7 @@ REFERENCE_FUNCTORS = {
     BoundElectronDensity: _reference_functor(
         "boundElectronDensity",
         lambda particle: particle.get("weighting")
-        * (ATOMIC_NUMBER - particle.get("charge_state"))
+        * (ATOMIC_NUMBER - particle.get("charge state"))
         / (TYPICAL_WEIGHTING * CELL_VOLUME),
     ),
 }
@@ -152,11 +162,11 @@ def _grid():
     )
 
 
-def _species(name, particle_type, **kwargs):
+def _species(name, particle_type, particle_shape=None, **kwargs):
     return Species(
         name=name,
         particle_type=particle_type,
-        particle_shape=PARTICLE_SHAPE,
+        particle_shape=particle_shape,
         initial_distribution=UniformDistribution(
             density=DENSITY,
             directed_velocity=[1.0e7, 2.0e7, 3.0e7],
@@ -167,19 +177,22 @@ def _species(name, particle_type, **kwargs):
 
 def make_species():
     electrons = _species("electrons", "electron")
+    # Counter/MacroCounter force shapes::Counter in C++; keep them on a
+    # counter-shaped species so the species-shape reference matches.
+    counter_electrons = _species("counter_electrons", "electron", particle_shape=PARTICLE_SHAPE)
     carbon = _species("carbon", "C", charge_state=2)
-    return electrons, carbon
+    return electrons, counter_electrons, carbon
 
 
-def make_pairs(electrons, carbon):
+def make_pairs(electrons, counter_electrons, carbon):
     """All (class-based, custom-functor) parity pairs of this suite."""
-    pairs = {
-        field_class: (
-            field_class(species=electrons),
-            DerivedFieldDump(species=electrons, functor=REFERENCE_FUNCTORS[field_class]),
+    pairs = {}
+    for field_class in ELECTRON_FIELD_CLASSES:
+        species = counter_electrons if field_class in (Counter, MacroCounter) else electrons
+        pairs[field_class] = (
+            field_class(species=species),
+            DerivedFieldDump(species=species, functor=REFERENCE_FUNCTORS[field_class]),
         )
-        for field_class in ELECTRON_FIELD_CLASSES
-    }
     pairs[BoundElectronDensity] = (
         BoundElectronDensity(species=carbon),
         DerivedFieldDump(species=carbon, functor=REFERENCE_FUNCTORS[BoundElectronDensity]),
@@ -208,13 +221,13 @@ def setup_sim():
     All outputs are written at step 0 and derive from the same particle state,
     so one simulation is sufficient for every pair.
     """
-    electrons, carbon = SPECIES
+    electrons, counter_electrons, carbon = SPECIES
     diagnostics = [diagnostic for pair in PAIRS.values() for diagnostic in pair]
     sim = Simulation(
         max_steps=0,
         solver=ElectromagneticSolver(method="Yee", cfl=1.0, grid=_grid()),
-        species=[electrons, carbon],
-        layouts=[LAYOUT, LAYOUT],
+        species=[electrons, counter_electrons, carbon],
+        layouts=[LAYOUT, LAYOUT, LAYOUT],
         interactions=[
             ADK(
                 ion_species=carbon,
@@ -235,8 +248,13 @@ def setup_sim():
 SIM = None
 
 
-def _assert_fields_equal(actual, expected, rtol=1.0e-4, atol=1.0e-10):
-    """Compare two raw openPMD meshes, treating coincident NaN/inf as equal."""
+def _assert_fields_equal(actual, expected, rtol=1.0e-4):
+    """Compare two raw openPMD meshes, treating coincident NaN/inf as equal.
+
+    The absolute tolerance scales with the field magnitude. A fixed absolute
+    tolerance would make the check vacuous for fields whose internal-unit
+    values are small (LarmorPower is O(1e-12) here, far below a fixed 1e-10).
+    """
     actual = np.asarray(actual, dtype=float)
     expected = np.asarray(expected, dtype=float)
     assert actual.shape == expected.shape, f"field shapes differ: {actual.shape} != {expected.shape}"
@@ -244,6 +262,8 @@ def _assert_fields_equal(actual, expected, rtol=1.0e-4, atol=1.0e-10):
     np.testing.assert_array_equal(np.isnan(actual), np.isnan(expected), err_msg="NaN masks differ")
     np.testing.assert_array_equal(np.isinf(actual), np.isinf(expected), err_msg="inf masks differ")
     finite = np.isfinite(actual) & np.isfinite(expected)
+    scale = np.max(np.abs(expected[finite])) if np.any(finite) else 0.0
+    atol = 1.0e-8 * max(float(scale), np.finfo(float).tiny)
     np.testing.assert_allclose(actual[finite], expected[finite], rtol=rtol, atol=atol)
 
 
@@ -300,3 +320,24 @@ class TestPredefinedDerivedFields(TestCase):
 
     def test_filtered_density(self):
         self._assert_pair_equal("FilteredDensity")
+
+    def test_openpmd_units_match_native_definition(self):
+        """Native derived-field units survive into the openPMD mesh metadata."""
+        series = opmd.Series(
+            str(self.result_path / "simOutput" / "openPMD" / "simData_000000.bp5"),
+            opmd.Access.read_only,
+        )
+        try:
+            meshes = series.iterations[0].meshes
+            density = meshes["electrons_all_density"]
+            # C++ Density::getUnitDimension(): L^-3.
+            self.assertEqual(list(density.unit_dimension), [-3.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+            self.assertGreater(density.unit_SI, 0.0)
+
+            energy = meshes["electrons_all_particleEnergy"]
+            # C++ Energy::getUnitDimension(): J = L^2 M T^-2.
+            self.assertEqual(list(energy.unit_dimension), [2.0, 1.0, -2.0, 0.0, 0.0, 0.0, 0.0])
+            self.assertGreater(energy.unit_SI, 0.0)
+        finally:
+            series.flush()
+            series.close()

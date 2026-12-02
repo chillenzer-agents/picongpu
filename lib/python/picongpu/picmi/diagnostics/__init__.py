@@ -17,9 +17,17 @@ from .binning import BinSpec as BinSpec
 from .checkpoint import Checkpoint as Checkpoint
 from .energy_histogram import EnergyHistogram as EnergyHistogram
 from .field_dump import AverageDerivedFieldDump as AverageDerivedFieldDump
+from .field_dump import BoundElectronDensity as BoundElectronDensity
+from .field_dump import Counter as Counter
+from .field_dump import Density as Density
 from .field_dump import DerivedFieldDump as DerivedFieldDump
+from .field_dump import Energy as Energy
+from .field_dump import EnergyDensity as EnergyDensity
+from .field_dump import LarmorPower as LarmorPower
+from .field_dump import MacroCounter as MacroCounter
 from .field_dump import NativeDerivedFieldDump as NativeDerivedFieldDump
 from .field_dump import NativeFieldDump as NativeFieldDump
+from .field_dump import PREDEFINED_DERIVED_FIELDS as PREDEFINED_DERIVED_FIELDS
 from .field_energy_monitor import FieldEnergyMonitor as FieldEnergyMonitor
 from .macro_particle_count import MacroParticleCount as MacroParticleCount
 from .particle_dump import ParticleDump as ParticleDump
@@ -32,9 +40,16 @@ from .timestepspec import TimeStepSpec as TimeStepSpec
 
 AnyDiagnostic = (
     Binning
+    | BoundElectronDensity
     | Checkpoint
+    | Counter
+    | Density
     | EnergyHistogram
     | DerivedFieldDump
+    | Energy
+    | EnergyDensity
+    | LarmorPower
+    | MacroCounter
     | NativeDerivedFieldDump
     | AverageDerivedFieldDump
     | NativeFieldDump

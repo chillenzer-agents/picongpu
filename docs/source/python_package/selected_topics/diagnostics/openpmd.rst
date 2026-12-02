@@ -57,7 +57,7 @@ Python functor:
 .. literalinclude:: ../../snippets/selected_topics/derived_fields.py
    :language: python
    :start-at: density = NativeDerivedFieldDump(
-   :end-before: sim = picmi.Simulation(
+   :end-before: larmor_power = LarmorPower(
 
 :class:`~picongpu.picmi.diagnostics.NativeDerivedFieldDump` takes a
 ``field`` from the built-in set:
@@ -94,6 +94,39 @@ Both classes accept the same ``species``
 as :class:`~picongpu.picmi.diagnostics.DerivedFieldDump`,
 and support the built-in set only -- arbitrary expressions still go through
 :class:`~picongpu.picmi.diagnostics.DerivedFieldDump`.
+
+Class-based predefined fields
+-----------------------------
+
+For the most common scalar predefined fields, PIConGPU also exposes one
+dedicated class per field:
+:class:`~picongpu.picmi.diagnostics.Counter`,
+:class:`~picongpu.picmi.diagnostics.MacroCounter`,
+:class:`~picongpu.picmi.diagnostics.Density`,
+:class:`~picongpu.picmi.diagnostics.Energy`,
+:class:`~picongpu.picmi.diagnostics.EnergyDensity`,
+:class:`~picongpu.picmi.diagnostics.LarmorPower` and
+:class:`~picongpu.picmi.diagnostics.BoundElectronDensity`.
+They take the same ``species`` (plain or filtered), ``period`` and
+``options`` arguments as :class:`~picongpu.picmi.diagnostics.DerivedFieldDump`,
+but fix the ``field`` internally:
+
+.. literalinclude:: ../../snippets/selected_topics/derived_fields.py
+   :language: python
+   :start-at: larmor_power = LarmorPower(
+   :end-before: sim = picmi.Simulation(
+
+These classes are thin frontends for the same native C++ attributes used by
+:class:`~picongpu.picmi.diagnostics.NativeDerivedFieldDump`, so the generated
+field names and openPMD suffixes are identical.
+They also register the stored species attributes their C++ implementation
+reads, for example ``momentumPrev1`` for ``LarmorPower`` and
+``boundElectrons`` for ``BoundElectronDensity``;
+the latter therefore requires an ionisation-capable ion species (e.g. with an
+ADK interaction).
+For directional or combined fields, or for the generic ``field`` argument,
+keep using :class:`~picongpu.picmi.diagnostics.NativeDerivedFieldDump` and
+:class:`~picongpu.picmi.diagnostics.AverageDerivedFieldDump`.
 
 .. note::
 

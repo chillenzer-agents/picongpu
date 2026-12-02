@@ -15,7 +15,9 @@ Defines a simulation that writes built-in derived fields:
 the electron density (a scalar particle-to-grid operation),
 the x component of the electron weighted velocity
 (a directional operation, so a ``direction`` is required),
-and the cell-wise average of that velocity.
+the cell-wise average of that velocity,
+and two class-based predefined fields (a Larmor-power and a
+macro-particle-counter diagnostic).
 Unlike ``DerivedFieldDump``, which compiles a user-supplied
 :class:`~picongpu.picmi.particle_functor.ParticleFunctor`,
 these use PIConGPU's native C++ implementations
@@ -27,6 +29,8 @@ from pathlib import Path
 from picongpu import picmi
 from picongpu.picmi.diagnostics import (
     AverageDerivedFieldDump,
+    LarmorPower,
+    MacroCounter,
     NativeDerivedFieldDump,
     TS,
 )
@@ -57,12 +61,15 @@ average_velocity_x = AverageDerivedFieldDump(
     period=TS[::5],
 )
 
+larmor_power = LarmorPower(species=electrons, period=TS[::5])
+macro_counter = MacroCounter(species=electrons, period=TS[::5])
+
 sim = picmi.Simulation(
     max_steps=100,
     solver=solver,
     species=[electrons],
     layouts=[layout],
-    diagnostics=[density, velocity_x, average_velocity_x],
+    diagnostics=[density, velocity_x, average_velocity_x, larmor_power, macro_counter],
 )
 
 sim.run(setup_dir=Path("derived_fields_setup"), run_dir=Path("derived_fields_run"))

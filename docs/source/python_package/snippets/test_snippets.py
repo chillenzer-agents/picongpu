@@ -315,6 +315,7 @@ EXPECTED_FILES = {
         "no_run": True,
         "files": [
             "derived_fields_setup/include/picongpu/param/fileOutput.param",
+            "derived_fields_setup/include/picongpu/param/speciesDefinition.param",
         ],
         "file_contains": [
             ("derived_fields_setup/include/picongpu/param/fileOutput.param", "deriveField::derivedAttributes::Density"),
@@ -323,6 +324,18 @@ EXPECTED_FILES = {
                 "deriveField::derivedAttributes::WeightedVelocity<0>",
             ),
             ("derived_fields_setup/include/picongpu/param/fileOutput.param", "AverageAttribute"),
+            (
+                "derived_fields_setup/include/picongpu/param/fileOutput.param",
+                "deriveField::derivedAttributes::LarmorPower",
+            ),
+            (
+                "derived_fields_setup/include/picongpu/param/fileOutput.param",
+                "deriveField::derivedAttributes::MacroCounter",
+            ),
+            (
+                "derived_fields_setup/include/picongpu/param/speciesDefinition.param",
+                "momentumPrev1",
+            ),
         ],
     },
     "selected_topics/binning.py": {

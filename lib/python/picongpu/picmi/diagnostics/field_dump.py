@@ -16,6 +16,12 @@ from pydantic import ConfigDict, Field, computed_field, model_validator
 from picongpu.picmi.particle_functor.particle_filter import FilteredSpecies
 from picongpu.picmi.species import Species
 from picongpu.pypicongpu.output.openpmd_plugin import NATIVE_FIELDS
+from picongpu.pypicongpu.species.attribute.attribute import Attribute
+from picongpu.pypicongpu.species.attribute.boundelectrons import BoundElectrons
+from picongpu.pypicongpu.species.attribute.momentum import Momentum
+from picongpu.pypicongpu.species.attribute.momentum_prev_1 import MomentumPrev1
+from picongpu.pypicongpu.species.attribute.position import Position
+from picongpu.pypicongpu.species.attribute.weighting import Weighting
 from .backend_config import BackendConfig, OpenPMDConfig
 from .timestepspec import TimeStepSpec
 from picongpu.picmi.particle_functor import ParticleFunctor
@@ -133,6 +139,17 @@ class _BuiltinDerivedFieldDump(_FieldDump):
         native_name = f"Average_{self._native_name}" if self._average else self._native_name
         return f"{species_name}_{self.filtername or 'all'}_{native_name}"
 
+    def get_required_attributes(self) -> list[Attribute]:
+        """Stored species attributes the native C++ attribute reads.
+
+        Registering these on the source species ensures the generated species
+        definition carries what the native implementation needs, e.g.
+        ``momentumPrev1`` for :class:`LarmorPower` or ``boundElectrons`` for
+        :class:`BoundElectronDensity`. The mapping mirrors each C++
+        ``SpeciesEligibleForSolver`` specialisation.
+        """
+        return [attribute_type() for attribute_type in _BUILTIN_REQUIRED_ATTRIBUTES.get(self.field, ())]
+
     def get_builtin_solver(self) -> tuple[str, str]:
         direction = f"<{_DIRECTION_INDEX[self.direction]}>" if self.direction is not None else ""
         base_type = f"deriveField::derivedAttributes::{self.field}{direction}"
@@ -192,3 +209,99 @@ class AverageDerivedFieldDump(_BuiltinDerivedFieldDump):
                 self.field,
             )
         return self
+
+
+_BUILTIN_REQUIRED_ATTRIBUTES: dict[str, tuple[type[Attribute], ...]] = {
+    "Counter": (Weighting,),
+    # MacroCounter counts every macroparticle as 1 and has no required identifiers.
+    "MacroCounter": (),
+    "Density": (Weighting, Position),
+    "Energy": (Weighting, Position, Momentum),
+    "EnergyDensity": (Weighting, Position, Momentum),
+    "LarmorPower": (Weighting, Position, Momentum, MomentumPrev1),
+    "BoundElectronDensity": (Weighting, Position, BoundElectrons),
+    "ChargeDensity": (Weighting, Position),
+    "MidCurrentDensityComponent": (Weighting, Position, Momentum),
+    # The directional momentum fields read no weighting identifier in C++.
+    "Momentum": (Position, Momentum),
+    "MomentumDensity": (Position, Momentum),
+    "WeightedVelocity": (Position, Momentum),
+    "RelativisticDensity": (Weighting, Position, Momentum),
+    "ScreeningInvSquared": (Weighting, Position, Momentum),
+}
+"""Species attributes required by each built-in C++ derived attribute."""
+
+
+class Counter(_BuiltinDerivedFieldDump):
+    """Number of real particles per cell (weighting normalised by the typical weighting)."""
+
+    field: Literal["Counter"] = Field(
+        "Counter", description="Built-in PIConGPU derived-field name; fixed to 'Counter'."
+    )
+
+
+class MacroCounter(_BuiltinDerivedFieldDump):
+    """Number of macroparticles per cell."""
+
+    field: Literal["MacroCounter"] = Field(
+        "MacroCounter", description="Built-in PIConGPU derived-field name; fixed to 'MacroCounter'."
+    )
+
+
+class Density(_BuiltinDerivedFieldDump):
+    """Particle number density per cell volume."""
+
+    field: Literal["Density"] = Field(
+        "Density", description="Built-in PIConGPU derived-field name; fixed to 'Density'."
+    )
+
+
+class Energy(_BuiltinDerivedFieldDump):
+    """Kinetic particle energy deposited per cell."""
+
+    field: Literal["Energy"] = Field("Energy", description="Built-in PIConGPU derived-field name; fixed to 'Energy'.")
+
+
+class EnergyDensity(_BuiltinDerivedFieldDump):
+    """Kinetic particle energy per cell volume."""
+
+    field: Literal["EnergyDensity"] = Field(
+        "EnergyDensity", description="Built-in PIConGPU derived-field name; fixed to 'EnergyDensity'."
+    )
+
+
+class LarmorPower(_BuiltinDerivedFieldDump):
+    """Larmor power from the momentum change since the previous time step.
+
+    This requires the stored ``momentumPrev1`` species attribute, which is
+    registered automatically.
+    """
+
+    field: Literal["LarmorPower"] = Field(
+        "LarmorPower", description="Built-in PIConGPU derived-field name; fixed to 'LarmorPower'."
+    )
+
+
+class BoundElectronDensity(_BuiltinDerivedFieldDump):
+    """Density of bound electrons.
+
+    This requires the stored ``boundElectrons`` species attribute and is
+    therefore only meaningful for an ionisation-capable ion species (e.g. with
+    an ADK interaction); the attribute is registered automatically.
+    """
+
+    field: Literal["BoundElectronDensity"] = Field(
+        "BoundElectronDensity", description="Built-in PIConGPU derived-field name; fixed to 'BoundElectronDensity'."
+    )
+
+
+PREDEFINED_DERIVED_FIELDS = (
+    Counter,
+    MacroCounter,
+    Density,
+    Energy,
+    EnergyDensity,
+    LarmorPower,
+    BoundElectronDensity,
+)
+"""Concrete class-per-field diagnostics for PIConGPU's predefined derived fields."""

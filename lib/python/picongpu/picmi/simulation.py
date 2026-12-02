@@ -660,10 +660,16 @@ class Simulation(picmistandard.PICMI_Simulation):
         functor. The functor translates its accessed attributes (e.g.
         ``momentumPrev1``) into the corresponding ``Attribute`` requirements.
         Particle filters are registered from ``FilteredSpecies`` instead.
+
+        Solver-backed built-in derived fields have no Python functor, but their
+        native C++ implementation still reads stored attributes. They declare
+        those explicitly via ``get_required_attributes()`` and register them
+        here as well, so e.g. ``LarmorPower`` gets ``momentumPrev1`` and
+        ``BoundElectronDensity`` gets ``boundElectrons``.
         """
         custom_templates = bool(self.picongpu_template_dir)
 
-        def register_species_walk(one_species, functors):
+        def register_species_walk(one_species, functors, direct_requirements=()):
             while hasattr(one_species, "species"):
                 # A FilteredSpecies wraps the owner species; its filter
                 # accesses attributes just like any diagnostic functor, so
@@ -676,6 +682,8 @@ class Simulation(picmistandard.PICMI_Simulation):
                 one_species = one_species.species
             for functor in functors:
                 one_species.register_requirements(functor.get_required_attributes())
+            for requirement in direct_requirements:
+                one_species.register_requirements([requirement])
 
         for diagnostic in self.diagnostics:
             functors = [
@@ -683,6 +691,13 @@ class Simulation(picmistandard.PICMI_Simulation):
                 for name in ("functor", "deposition_functor")
                 if (functor := getattr(diagnostic, name, None)) is not None
             ] + [axis.functor for axis in getattr(diagnostic, "axes", None) or []]
+            # Built-in derived fields have no Python functor; they declare the
+            # stored attributes their native C++ implementation reads instead.
+            direct_requirements = (
+                diagnostic.get_required_attributes() if isinstance(diagnostic, _BuiltinDerivedFieldDump) else []
+            )
+            if not functors and not direct_requirements:
+                continue
             # Custom templates may extend speciesAttributes.param, so unknown
             # attribute names must only be rejected when the packaged templates
             # (and hence the Python registry) are authoritative.
@@ -691,7 +706,7 @@ class Simulation(picmistandard.PICMI_Simulation):
             species = getattr(diagnostic, "species", None)
             for one_species in species if isinstance(species, list) else [species]:
                 if one_species is not None:
-                    register_species_walk(one_species, functors)
+                    register_species_walk(one_species, functors, direct_requirements)
 
         # Species wrapped in filters in interactions (collision pairs, screening
         # species) access attributes exactly like diagnostic species, but are

@@ -16,6 +16,7 @@ the electron density (a scalar particle-to-grid operation),
 the x component of the electron weighted velocity
 (a directional operation, so a ``direction`` is required),
 the cell-wise average of that velocity,
+a combined relativistic-density field,
 and two class-based predefined fields (a Larmor-power and a
 macro-particle-counter diagnostic).
 Unlike ``DerivedFieldDump``, which compiles a user-supplied
@@ -60,6 +61,11 @@ average_velocity_x = AverageDerivedFieldDump(
     direction="x",
     period=TS[::5],
 )
+relativistic_density = NativeDerivedFieldDump(
+    species=electrons,
+    field="RelativisticDensity",
+    period=TS[::5],
+)
 
 larmor_power = LarmorPower(species=electrons, period=TS[::5])
 macro_counter = MacroCounter(species=electrons, period=TS[::5])
@@ -69,7 +75,14 @@ sim = picmi.Simulation(
     solver=solver,
     species=[electrons],
     layouts=[layout],
-    diagnostics=[density, velocity_x, average_velocity_x, larmor_power, macro_counter],
+    diagnostics=[
+        density,
+        velocity_x,
+        average_velocity_x,
+        relativistic_density,
+        larmor_power,
+        macro_counter,
+    ],
 )
 
 sim.run(setup_dir=Path("derived_fields_setup"), run_dir=Path("derived_fields_run"))

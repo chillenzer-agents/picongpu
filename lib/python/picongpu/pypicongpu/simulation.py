@@ -200,7 +200,7 @@ class Simulation(RenderedObject, BaseModel):
         particle-to-grid operations. The collision pipeline can require more.
         """
         slots = self.collisional_physics.num_tmp_field_slots
-        if any("combinedAttributes::" in solver.attribute_type for solver in self.field_tmp_solvers):
+        if any(solver.needs_extra_slot for solver in self.field_tmp_solvers):
             slots = max(slots, 2)
         return slots
 

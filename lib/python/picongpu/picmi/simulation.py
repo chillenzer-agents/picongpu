@@ -550,8 +550,8 @@ class Simulation(picmistandard.PICMI_Simulation):
                     else diagnostic.species.species.name
                 )
                 if is_builtin_derived:
-                    solver_type, typename = diagnostic.get_builtin_solver()
-                    solver = BuiltinFieldSolver(type=solver_type, typename=typename)
+                    solver_spec = diagnostic.get_builtin_solver()
+                    solver = BuiltinFieldSolver(type=solver_spec.type, needs_extra_slot=solver_spec.needs_extra_slot)
                 else:
                     solver = None
             functor = (

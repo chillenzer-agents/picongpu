@@ -8,7 +8,7 @@ License: GPLv3+
 import logging
 from os import PathLike
 from pathlib import Path
-from typing import ClassVar, Literal
+from typing import ClassVar, Literal, NamedTuple
 
 from picmistandard import PICMI_Diagnostic
 from pydantic import ConfigDict, Field, computed_field, model_validator
@@ -90,6 +90,8 @@ Direction = Literal["x", "y", "z"]
 
 _DIRECTION_INDEX = {"x": 0, "y": 1, "z": 2}
 _DIRECTIONAL_FIELDS = {"MidCurrentDensityComponent", "Momentum", "MomentumDensity", "WeightedVelocity"}
+# C++ combined attributes compute their result through an intermediate FieldTmp.
+_COMBINED_FIELDS = {"RelativisticDensity", "ScreeningInvSquared"}
 _FIELD_NAMES = {
     "Density": "density",
     "BoundElectronDensity": "boundElectronDensity",
@@ -106,6 +108,19 @@ _FIELD_NAMES = {
     "RelativisticDensity": "relativisticDensity",
     "ScreeningInvSquared": "invSquaredScreenLength",
 }
+
+
+class BuiltinSolver(NamedTuple):
+    """The C++ type instantiated for a built-in derived field.
+
+    ``needs_extra_slot`` is carried explicitly instead of being inferred from
+    the rendered type string: combined attributes (``AverageAttribute``,
+    ``RelativisticDensity``, ``ScreeningInvSquared``) require a second
+    ``FieldTmp`` slot.
+    """
+
+    type: str
+    needs_extra_slot: bool = False
 
 
 class _BuiltinDerivedFieldDump(_FieldDump):
@@ -156,18 +171,16 @@ class _BuiltinDerivedFieldDump(_FieldDump):
             required = tuple(dict.fromkeys((*required, *_BUILTIN_REQUIRED_ATTRIBUTES["Density"])))
         return [attribute_type() for attribute_type in required]
 
-    def get_builtin_solver(self) -> tuple[str, str]:
+    def get_builtin_solver(self) -> BuiltinSolver:
+        """Compile-time C++ operation and its ``FieldTmp`` slot requirement."""
         direction = f"<{_DIRECTION_INDEX[self.direction]}>" if self.direction is not None else ""
         base_type = f"deriveField::derivedAttributes::{self.field}{direction}"
         solver_type = f"deriveField::combinedAttributes::AverageAttribute<{base_type}>" if self._average else base_type
-        if self.field in ("RelativisticDensity", "ScreeningInvSquared"):
+        if self.field in _COMBINED_FIELDS:
             solver_type = f"deriveField::combinedAttributes::{self.field}"
-        identifier_parts = ["Average" if self._average else "Native", self.field]
-        if self.direction is not None:
-            identifier_parts.append(str(_DIRECTION_INDEX[self.direction]))
-        if self.filtername is not None:
-            identifier_parts.append(self.filtername)
-        return solver_type, "_".join(identifier_parts)
+        # AverageAttribute and the explicit combined attributes are
+        # CombinedDeriveAttribute and therefore need one extra FieldTmp slot.
+        return BuiltinSolver(solver_type, needs_extra_slot=self._average or self.field in _COMBINED_FIELDS)
 
 
 class NativeDerivedFieldDump(_BuiltinDerivedFieldDump):
@@ -182,12 +195,14 @@ class NativeDerivedFieldDump(_BuiltinDerivedFieldDump):
 class AverageDerivedFieldDump(_BuiltinDerivedFieldDump):
     """Dump the cell-wise average of a built-in PIConGPU derived field.
 
-    The average is the total weighted value divided by the number of particles,
-    i.e. the C++ ``AverageAttribute<T>`` operation. Averaging a scalar per-cell
-    or counting quantity such as ``Density`` / ``EnergyDensity`` therefore maps
-    to ``T / T`` (a value of ~1) and is semantically odd; a warning is issued
-    for those. Physically meaningful use is averaging per-particle quantities
-    (``WeightedVelocity``, ``Momentum``, ...).
+    The average is the weighting-weighted mean
+    ``sum(w * T) / sum(w)``, matching C++ ``AverageAttribute<T>``: the total
+    deposited value is divided by the ``Density`` deposit. This is meaningful
+    for per-particle quantities such as ``WeightedVelocity``, ``Momentum``,
+    ``Energy``, ``EnergyDensity``, ``ChargeDensity`` or ``BoundElectronDensity``.
+    Only ``Density`` and ``Counter`` are degenerate: their average is a
+    constant independent of the particle state, so a warning is issued for
+    them.
     """
 
     field: AverageableDerivedField = Field(
@@ -196,20 +211,19 @@ class AverageDerivedFieldDump(_BuiltinDerivedFieldDump):
     )
     _average: ClassVar[bool] = True
 
-    # C++-legal (`IsWeighted<...> == true_type`) but averaging reduces to T/T (~1).
-    _CONSTANT_AVERAGE_FIELDS = frozenset(
-        {"Density", "BoundElectronDensity", "ChargeDensity", "Counter", "EnergyDensity"}
-    )
+    # These two average to a constant (Density -> 1/(w_typ V), Counter ->
+    # 1/w_typ) rather than to a particle-state-dependent mean.
+    _CONSTANT_AVERAGE_FIELDS = frozenset({"Density", "Counter"})
 
     @model_validator(mode="after")
     def _warn_non_physical_average(self):
         if self.field in self._CONSTANT_AVERAGE_FIELDS:
             logging.warning(
-                "AverageDerivedFieldDump of %s maps to C++ AverageAttribute<%s> = %s/%s (value ~1); "
-                "averaging scalar per-cell/counting quantities is not physically meaningful. "
-                "Use AverageableDerivedField on a per-particle quantity "
-                "(WeightedVelocity, Momentum, ...) for a meaningful average.",
-                self.field,
+                "AverageDerivedFieldDump of %s is degenerate: C++ AverageAttribute<%s> "
+                "divides the %s deposit by the Density deposit, which is a constant "
+                "independent of the particle state. Use AverageableDerivedField on a "
+                "per-particle quantity (WeightedVelocity, Momentum, Energy, ...) for a "
+                "meaningful average.",
                 self.field,
                 self.field,
                 self.field,

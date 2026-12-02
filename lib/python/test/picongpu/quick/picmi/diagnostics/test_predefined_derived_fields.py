@@ -89,6 +89,30 @@ def _cpp_requirements(field: str) -> frozenset[str]:
     return _cpp_combined_requirements(field)
 
 
+_GET_NAME_LITERAL = re.compile(r'return "([^"]+)";')
+_GET_NAME_DIRECTIONAL = re.compile(r'return "([^"/]+)/" \+ componentNames')
+
+
+def _cpp_native_name(field: str) -> str:
+    """Read the exact ``getName()`` suffix from the C++ implementation."""
+    for directory in (_DERIVED_ATTRIBUTES, _COMBINED_ATTRIBUTES):
+        for suffix in (".def", ".hpp"):
+            path = directory / f"{field}{suffix}"
+            if not path.is_file():
+                continue
+            source = path.read_text()
+            if match := _GET_NAME_DIRECTIONAL.search(source):
+                return match.group(1)
+            if match := _GET_NAME_LITERAL.search(source):
+                return match.group(1)
+    raise AssertionError(f"no getName() literal found for {field}")
+
+
+ELECTRON_FIELD_CLASSES = tuple(
+    field_class for field_class in diag.PREDEFINED_DERIVED_FIELDS if field_class is not diag.BoundElectronDensity
+)
+
+
 @pytest.fixture
 def electrons():
     return picmi.Species(
@@ -147,10 +171,9 @@ class TestConstruction:
         assert diagnostic.direction is None
         assert diagnostic.filtername is None
         assert diagnostic.fieldname == f"electrons_all_{_FIELD_NAMES[field_class.__name__]}"
-        assert diagnostic.get_builtin_solver() == (
-            f"deriveField::derivedAttributes::{field_class.__name__}",
-            f"Native_{field_class.__name__}",
-        )
+        solver = diagnostic.get_builtin_solver()
+        assert solver.type == f"deriveField::derivedAttributes::{field_class.__name__}"
+        assert not solver.needs_extra_slot
         assert diagnostic.period.specs == diag.TS[:].specs
         assert diagnostic.options == diag.OpenPMDConfig(file="simData")
 
@@ -210,6 +233,28 @@ class TestRequirements:
         for field, attribute_types in _BUILTIN_REQUIRED_ATTRIBUTES.items():
             actual = {attribute_type().stored_identifier for attribute_type in attribute_types}
             assert actual == _cpp_requirements(field), field
+
+    def test_field_names_match_cpp_get_name(self):
+        # Pin the Python field-name table to the C++ implementations instead of
+        # duplicating string literals in two places.
+        assert set(_FIELD_NAMES) == set(_BUILTIN_REQUIRED_ATTRIBUTES)
+        for field, native_name in _FIELD_NAMES.items():
+            assert _cpp_native_name(field) == native_name, field
+
+    def test_directional_names_append_cpp_component(self, electrons):
+        for field in _DIRECTIONAL_FIELDS:
+            base_name = _cpp_native_name(field)
+            for direction in ("x", "y", "z"):
+                diagnostic = diag.NativeDerivedFieldDump(species=electrons, field=field, direction=direction)
+                assert diagnostic.fieldname == f"electrons_all_{base_name}/{direction}"
+
+    def test_average_prefix_matches_cpp_average_get_name(self, electrons):
+        # C++ AverageAttributeDescription::getName() returns "Average_" + T::getName().
+        average_source = (_COMBINED_ATTRIBUTES / "AverageAttribute.hpp").read_text()
+        assert 'return "Average_" + T_DerivedAttribute().getName();' in average_source
+
+        diagnostic = diag.AverageDerivedFieldDump(species=electrons, field="WeightedVelocity", direction="x")
+        assert diagnostic.fieldname == f"electrons_all_Average_{_cpp_native_name('WeightedVelocity')}/x"
 
     def test_average_requirement_mapping_matches_cpp_combined_requirements(self, electrons):
         # C++ AverageAttribute<T> = CombinedDeriveAttribute<T, Density, ...>, so
@@ -305,7 +350,7 @@ def _converted_simulation(electrons, carbon):
         species=electrons,
         functor=ParticleFilter(name="moving_forward", functor=lambda p: p.get("momentum")[0] > 0),
     )
-    diagnostics = [field_class(species=electrons) for field_class in diag.PREDEFINED_DERIVED_FIELDS[:-1]]
+    diagnostics = [field_class(species=electrons) for field_class in ELECTRON_FIELD_CLASSES]
     diagnostics += [
         diag.BoundElectronDensity(species=carbon),
         diag.Density(species=filtered),
@@ -320,7 +365,7 @@ class TestSerialization:
         plugin = next(entry for entry in pypicongpu_sim.output if isinstance(entry, OpenPMDPlugin))
         field_dumps = {source[1].name: source[1] for source in plugin.sources if isinstance(source[1], FieldDump)}
 
-        for field_class in diag.PREDEFINED_DERIVED_FIELDS[:-1]:
+        for field_class in ELECTRON_FIELD_CLASSES:
             dump = field_dumps[f"electrons_all_{_FIELD_NAMES[field_class.__name__]}"]
             assert dump.functor is None
             assert dump.builtin_solver is not None
@@ -378,7 +423,7 @@ class TestSerialization:
             species=electrons,
             functor=ParticleFilter(name="moving_forward", functor=lambda p: p.get("momentum")[0] > 0),
         )
-        diagnostics = [field_class(species=electrons) for field_class in diag.PREDEFINED_DERIVED_FIELDS[:-1]]
+        diagnostics = [field_class(species=electrons) for field_class in ELECTRON_FIELD_CLASSES]
         diagnostics += [
             diag.BoundElectronDensity(species=carbon),
             diag.Density(species=filtered),

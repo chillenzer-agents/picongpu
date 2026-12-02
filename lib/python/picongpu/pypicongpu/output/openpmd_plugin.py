@@ -107,22 +107,28 @@ def to_string(timestepspec: TimeStepSpec):
 
 
 class BuiltinFieldSolver(BaseModel):
+    """One built-in particle-to-grid operation.
+
+    ``needs_extra_slot`` marks operations that compute through an intermediate
+    ``FieldTmp`` (combined attributes such as ``AverageAttribute``,
+    ``RelativisticDensity`` or ``ScreeningInvSquared``).
+    """
+
     type: str
-    typename: str
+    needs_extra_slot: bool = False
 
 
 class DerivedFieldSolver(BaseModel):
     """One compile-time particle-to-grid operation for one species and filter.
 
     `attribute_type`, `filter_type` and `species` are consumed by the
-    `fileOutput.param.mustache` template. `attribute_typename` is kept as
-    identification metadata (indexed by the serialized `sources` output); it is
-    not read by any template.
+    `fileOutput.param.mustache` template. `needs_extra_slot` carries the
+    ``FieldTmp`` slot requirement to ``memory.param.mustache``.
     """
 
     species: str
     attribute_type: str
-    attribute_typename: str
+    needs_extra_slot: bool = False
     filtername: str | None = None
 
     @computed_field
@@ -154,11 +160,11 @@ class FieldDump(BaseModel):
             if self.functor is not None
             else self.builtin_solver.type
         )
-        attribute_typename = self.functor.typename if self.functor is not None else self.builtin_solver.typename
+        needs_extra_slot = self.builtin_solver.needs_extra_slot if self.functor is None else False
         return DerivedFieldSolver(
             species=self.species,
             attribute_type=attribute_type,
-            attribute_typename=attribute_typename,
+            needs_extra_slot=needs_extra_slot,
             filtername=self.filtername,
         )
 
@@ -218,6 +224,24 @@ class OpenPMDPlugin(BaseModel):
         with self.config_filename(content, context="setup").open("wb") as file:
             tomli_w.dump(content, file)
         return content
+
+    @model_validator(mode="after")
+    def _validate_unique_field_names(self):
+        """Reject two field dumps with the same name in the same output period.
+
+        PIConGPU keys openPMD meshes by name; emitting the same name twice for
+        one period silently overwrites (or fails to create) the mesh. The same
+        name in a different period is legitimate.
+        """
+        seen: set[tuple[str, str]] = set()
+        for period, source in self.sources:
+            if not isinstance(source, FieldDump):
+                continue
+            key = (to_string(period), source.name)
+            if key in seen:
+                raise ValueError(f"duplicate field dump name {source.name!r} for output period {key[0]!r}")
+            seen.add(key)
+        return self
 
     @model_serializer(mode="plain")
     def _get_serialized(self) -> dict[str, Any] | None:

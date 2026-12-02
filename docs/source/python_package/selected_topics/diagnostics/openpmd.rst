@@ -80,13 +80,16 @@ For a directional field, omitting ``direction``
 (or passing one to a non-directional field) is a validation error.
 
 Use :class:`~picongpu.picmi.diagnostics.AverageDerivedFieldDump`
-to store the cell-wise *average* of a built-in field instead of its sum
-it is the total weighted value divided by the number of contributing
-particles (the C++ ``AverageAttribute`` operation).
+to store the cell-wise *average* of a built-in field instead of its sum.
+The value is the weighting-weighted mean ``sum(w * field) / sum(w)``,
+i.e. the total deposited value divided by the ``Density`` deposit
+(the C++ ``AverageAttribute`` operation).
 This is physically meaningful for per-particle quantities such as
-``"WeightedVelocity"`` or ``"Momentum"``; averaging a scalar per-cell
-quantity such as ``"Density"`` reduces it to a value of about 1
-and PIConGPU emits a warning for those fields.
+``"WeightedVelocity"``, ``"Momentum"``, ``"Energy"``, ``"EnergyDensity"``,
+``"ChargeDensity"`` or ``"BoundElectronDensity"``.
+Only ``"Density"`` and ``"Counter"`` are degenerate: their average is a
+constant independent of the particle state, and PIConGPU emits a warning
+for those two fields.
 
 Both classes accept the same ``species``
 (a :class:`~picongpu.picmi.species.Species` or a

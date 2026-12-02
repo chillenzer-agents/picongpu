@@ -57,9 +57,25 @@ def test_average_weighted_velocity(species):
     diagnostic = AverageDerivedFieldDump(species=species, field="WeightedVelocity", direction="z")
 
     assert diagnostic.fieldname == "electrons_all_Average_weightedVelocity/z"
-    assert diagnostic.get_builtin_solver()[0] == (
+    assert diagnostic.get_builtin_solver().type == (
         "deriveField::combinedAttributes::AverageAttribute<deriveField::derivedAttributes::WeightedVelocity<2>>"
     )
+    assert diagnostic.get_builtin_solver().needs_extra_slot
+
+
+def test_combined_fields_need_an_extra_slot(species):
+    for field in ("RelativisticDensity", "ScreeningInvSquared"):
+        assert NativeDerivedFieldDump(species=species, field=field).get_builtin_solver().needs_extra_slot
+
+
+def test_plain_derived_fields_need_no_extra_slot(species):
+    for field in ("Density", "Momentum"):
+        direction = "x" if field == "Momentum" else None
+        assert (
+            not NativeDerivedFieldDump(species=species, field=field, direction=direction)
+            .get_builtin_solver()
+            .needs_extra_slot
+        )
 
 
 @pytest.mark.parametrize(
@@ -81,19 +97,36 @@ def test_non_averageable_fields_are_rejected(species, field):
         AverageDerivedFieldDump(species=species, field=field)
 
 
-@pytest.mark.parametrize("field", ["Density", "BoundElectronDensity", "ChargeDensity", "Counter", "EnergyDensity"])
-def test_averaging_scalar_per_cell_fields_warns(species, field, caplog):
+@pytest.mark.parametrize("field", ["Density", "Counter"])
+def test_averaging_constant_fields_warns(species, field, caplog):
     with caplog.at_level(logging.WARNING, logger="picongpu.picmi.diagnostics.field_dump"):
         AverageDerivedFieldDump(species=species, field=field)
 
     assert any(
-        f"AverageDerivedFieldDump of {field}" in record.message and "not physically meaningful" in record.message
+        f"AverageDerivedFieldDump of {field}" in record.message and "degenerate" in record.message
         for record in caplog.records
     )
 
 
-def test_averaging_per_particle_field_does_not_warn(species, caplog):
+@pytest.mark.parametrize(
+    "field",
+    [
+        "BoundElectronDensity",
+        "ChargeDensity",
+        "Energy",
+        "EnergyDensity",
+        "LarmorPower",
+        "Momentum",
+        "MomentumDensity",
+        "MidCurrentDensityComponent",
+        "WeightedVelocity",
+    ],
+)
+def test_averaging_per_particle_field_does_not_warn(species, field, caplog):
+    direction = (
+        "z" if field in ("Momentum", "MomentumDensity", "MidCurrentDensityComponent", "WeightedVelocity") else None
+    )
     with caplog.at_level(logging.WARNING, logger="picongpu.picmi.diagnostics.field_dump"):
-        AverageDerivedFieldDump(species=species, field="WeightedVelocity", direction="z")
+        AverageDerivedFieldDump(species=species, field=field, direction=direction)
 
     assert not caplog.records

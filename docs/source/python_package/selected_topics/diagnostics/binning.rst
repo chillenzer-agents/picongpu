@@ -44,13 +44,13 @@ Parameters:
   (i.e. bin) the particles; the default is every step.
 * ``openPMD``:
   an :class:`~picongpu.picmi.diagnostics.OpenPMDConfig`
-  (``ext``, ``infix``, ``backend_config``) for the output format; the older
-  ``openPMDExt`` / ``openPMDInfix`` / ``openPMDBackendConfig`` spelling is
-  deprecated (do not use both).
+  (``ext``, ``infix``, ``backend_config``) for the output format.
+  When omitted, the model defaults apply: ``infix="_%06T"`` and no explicit
+  extension (openPMD chooses its default backend extension).
 * ``dumpPeriod``:
   the output period;
   the output is written as openPMD to
-  ``simOutput/binningOpenPMD/<name>_%06T.bp5`` by default.
+  ``simOutput/binningOpenPMD/<name>_%06T.<ext>``.
 
 Each ``BinningAxis`` combines
 

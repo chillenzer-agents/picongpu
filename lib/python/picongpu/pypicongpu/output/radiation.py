@@ -14,7 +14,6 @@ from pydantic import (
     Field,
     computed_field,
     field_validator,
-    model_validator,
 )
 from sympy import Expr, Symbol
 from sympy.vector import CoordSys3D, Vector
@@ -208,18 +207,7 @@ class RadiationPluginConfig(BaseModel):
 
     openPMD: OpenPMDConfig | None = Field(
         default=None,
-        description=(
-            "Unified openPMD output configuration. ``openPMD=`` is canonical; the "
-            "``open_pmd_*`` fields below are deprecated alternatives."
-        ),
-    )
-
-    open_pmd_suffix: str | None = Field(
-        default=None,
-        exclude=True,
-        description=(
-            "Deprecated explicit full openPMD suffix override. Prefer ``openPMD=OpenPMDConfig(infix=..., ext=...)``."
-        ),
+        description="Unified openPMD output configuration (``ext``, ``infix``, ``backend_config``).",
     )
 
     checkpoint_extension: str | None = Field(
@@ -231,18 +219,6 @@ class RadiationPluginConfig(BaseModel):
         ),
     )
 
-    open_pmd_checkpoint_extension: str = Field(
-        "h5",
-        exclude=True,
-        description="Deprecated: use the explicit ``checkpoint_extension=`` argument.",
-    )
-
-    open_pmd_config: str = Field(
-        "{}",
-        exclude=True,
-        description="Deprecated: openPMD config JSON/TOML; use ``openPMD=OpenPMDConfig(backend_config=...)``.",
-    )
-
     checkpoint_backend_config: OpenPMDBackendConfig | str | None = Field(
         default=None,
         exclude=True,
@@ -250,12 +226,6 @@ class RadiationPluginConfig(BaseModel):
             "openPMD backend configuration for radiation checkpoints "
             "(``--<species>_radiation.openPMDCheckpointConfig``). None omits the option."
         ),
-    )
-
-    open_pmd_checkpoint_config: str = Field(
-        "{}",
-        exclude=True,
-        description="Deprecated: use the explicit ``checkpoint_backend_config=`` argument.",
     )
 
     distributed_amplitude: bool = Field(
@@ -291,34 +261,11 @@ class RadiationPluginConfig(BaseModel):
             return None
         return value
 
-    @model_validator(mode="after")
-    def _reject_mixed_openpmd_forms(self):
-        if self.openPMD is not None:
-            deprecated = [name for name in ("open_pmd_suffix", "open_pmd_config") if name in self.model_fields_set]
-            if deprecated:
-                raise ValueError(f"Use either 'openPMD=' or the deprecated {deprecated}, not both.")
-        if self.checkpoint_extension is not None and "open_pmd_checkpoint_extension" in self.model_fields_set:
-            raise ValueError(
-                "Use either 'checkpoint_extension=' or the deprecated 'open_pmd_checkpoint_extension=', not both."
-            )
-        if self.checkpoint_backend_config is not None and "open_pmd_checkpoint_config" in self.model_fields_set:
-            raise ValueError(
-                "Use either 'checkpoint_backend_config=' or the deprecated 'open_pmd_checkpoint_config=', not both."
-            )
-        return self
-
     def _consumer_openpmd(self) -> OpenPMDConfig:
         # Without an explicit config, use the unified defaults: infix="_%06T"
         # and ext=None (delegate to the C++ backend's default extension).
         config = self.openPMD or OpenPMDConfig()
         return config.for_consumer(RadiationPluginConfig, quiet=True)
-
-    @computed_field
-    def openPMDSuffix(self) -> str | None:
-        """Deprecated explicit full suffix override (wins over infix/extension)."""
-        if "open_pmd_suffix" in self.model_fields_set and self.open_pmd_suffix is not None:
-            return self.open_pmd_suffix
-        return None
 
     @computed_field
     def openPMDInfix(self) -> str | None:
@@ -330,27 +277,15 @@ class RadiationPluginConfig(BaseModel):
 
     @computed_field
     def openPMDCheckpointExtension(self) -> str | None:
-        if self.checkpoint_extension is not None:
-            return self.checkpoint_extension
-        if "open_pmd_checkpoint_extension" in self.model_fields_set:
-            return self.open_pmd_checkpoint_extension
-        return None
+        return self.checkpoint_extension
 
     @computed_field
     def openPMDConfig(self) -> str | None:
-        if self.openPMD is not None:
-            return backend_config_to_str(self.openPMD.backend_config)
-        if "open_pmd_config" in self.model_fields_set:
-            return self.open_pmd_config
-        return None
+        return backend_config_to_str(self.openPMD.backend_config) if self.openPMD is not None else None
 
     @computed_field
     def openPMDCheckpointConfig(self) -> str | None:
-        if self.checkpoint_backend_config is not None:
-            return backend_config_to_str(self.checkpoint_backend_config)
-        if "open_pmd_checkpoint_config" in self.model_fields_set:
-            return self.open_pmd_checkpoint_config
-        return None
+        return backend_config_to_str(self.checkpoint_backend_config)
 
 
 class RadiationPlugin(BaseModel):

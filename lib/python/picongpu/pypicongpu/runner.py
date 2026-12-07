@@ -105,15 +105,7 @@ def _check_output_collisions(output) -> None:
             entries.append((f"binning ({name!r})", ("", name + infix, plugin.openPMDExtension)))
         elif isinstance(plugin, RadiationPlugin):
             config = plugin.config
-            suffix = config.openPMDSuffix
-            if suffix:
-                # Deprecated full suffix: split it into an infix and extension.
-                infix, _, extension = suffix.rpartition(".")
-                if not _:
-                    infix, extension = suffix, None
-                extension = extension or None
-            else:
-                infix, extension = config.openPMDInfix or "", config.openPMDExtension
+            infix, extension = config.openPMDInfix or "", config.openPMDExtension
             for species in plugin.species:
                 name = species.name
                 if name in radiation_species:

@@ -162,7 +162,7 @@ An explicit-but-empty ``OpenPMDBackendConfig()`` is normalised to
 no configuration at all, so the generated TOML stays free of a
 spurious empty ``backend_config`` key.
 
-The same model is accepted by the ``openPMDBackendConfig`` parameter of
-:class:`~picongpu.picmi.diagnostics.Binning`
+The same model is accepted via ``openPMD=OpenPMDConfig(backend_config=...)``
+by :class:`~picongpu.picmi.diagnostics.Binning`
 (see :ref:`binning`); there it is serialised to a JSON string for the
 binning plugin's own openPMD backend transport.

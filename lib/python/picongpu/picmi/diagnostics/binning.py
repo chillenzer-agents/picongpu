@@ -12,7 +12,7 @@ from typing import ClassVar
 from picmistandard import PICMI_Diagnostic, resolve_once
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from picongpu.picmi.diagnostics.backend_config import OpenPMDBackendConfig, OpenPMDConfig
+from picongpu.picmi.diagnostics.backend_config import OpenPMDConfig
 from picongpu.picmi.particle_functor import ParticleFunctor
 from picongpu.picmi.particle_functor.particle_filter import FilteredSpecies
 from picongpu.picmi.species import Species
@@ -74,13 +74,10 @@ class Binning(PICMI_Diagnostic):
     openPMD: OpenPMDConfig | None = Field(
         default=None,
         description=(
-            "Unified openPMD output configuration. When given, the deprecated "
-            "'openPMDExt'/'openPMDInfix'/'openPMDBackendConfig' options must not be used."
+            "Unified openPMD output configuration (``ext``, ``infix``, ``backend_config``). "
+            "When omitted, the model defaults are used."
         ),
     )
-    openPMDBackendConfig: OpenPMDBackendConfig | None = None
-    openPMDExt: str | None = None
-    openPMDInfix: str | None = None
     dumpPeriod: int = 1
     particle_region: list[ParticleRegion] | set[ParticleRegion] | tuple[ParticleRegion, ...] = ["Bounded"]
 
@@ -97,19 +94,6 @@ class Binning(PICMI_Diagnostic):
         if value is not None:
             value.validate_for(cls)
         return value
-
-    @model_validator(mode="after")
-    def _reject_mixed_openpmd_forms(self):
-        if self.openPMD is None:
-            return self
-        deprecated = [
-            name
-            for name in ("openPMDBackendConfig", "openPMDExt", "openPMDInfix")
-            if name in self.model_fields_set and getattr(self, name) is not None
-        ]
-        if deprecated:
-            raise ValueError(f"Use either 'openPMD=' or the deprecated {deprecated}, not both.")
-        return self
 
     @field_validator("species", mode="before")
     @classmethod
@@ -155,13 +139,13 @@ class Binning(PICMI_Diagnostic):
             )
         return self
 
+    def _resolved_openpmd(self) -> OpenPMDConfig:
+        """The binning's config with its output name as fileset prefix."""
+        config = self.openPMD or OpenPMDConfig()
+        return config.for_consumer(Binning, quiet=True).model_copy(update={"file": self.name})
+
     def result_path(self, prefix_path):
-        if self.openPMD is not None:
-            config = self.openPMD.for_consumer(Binning, quiet=True)
-            config = config.model_copy(update={"file": self.name})
-        else:
-            config = OpenPMDConfig(file=self.name, ext=self.openPMDExt, infix=self.openPMDInfix or "_%06T")
-        return config.result_path(prefix_path=Path(prefix_path) / "simOutput" / "binningOpenPMD")
+        return self._resolved_openpmd().result_path(prefix_path=Path(prefix_path) / "simOutput" / "binningOpenPMD")
 
     def get_as_pypicongpu(
         self,
@@ -169,17 +153,10 @@ class Binning(PICMI_Diagnostic):
         num_steps,
         default_particle_shape=None,
     ) -> PyPIConGPUBinning:
-        if self.openPMD is not None:
-            config = self.openPMD.for_consumer(Binning, quiet=True)
-            openpmd_ext = config.ext
-            # The binning C++ default carries a trailing dot; transport the
-            # extension-less infix with the same terminator.
-            openpmd_infix = config.infix + "."
-            openpmd_backend_config = config.backend_config
-        else:
-            openpmd_ext = self.openPMDExt
-            openpmd_infix = self.openPMDInfix
-            openpmd_backend_config = self.openPMDBackendConfig
+        config = self._resolved_openpmd()
+        # The binning C++ default carries a trailing dot; transport the
+        # extension-less infix with the same terminator.
+        openpmd_infix = config.infix + "."
         return PyPIConGPUBinning(
             name=self.name,
             deposition_functor=self.deposition_functor.get_as_pypicongpu(mode="Binning"),
@@ -188,8 +165,8 @@ class Binning(PICMI_Diagnostic):
                 s.get_as_pypicongpu(mode="Binning", default_particle_shape=default_particle_shape) for s in self.species
             ],
             period=self.period.get_as_pypicongpu(time_step_size, num_steps),
-            openPMDBackendConfig=openpmd_backend_config,
-            openPMDExt=openpmd_ext,
+            openPMDBackendConfig=config.backend_config,
+            openPMDExt=config.ext,
             openPMDInfix=openpmd_infix,
             dumpPeriod=self.dumpPeriod,
             particle_region=self.particle_region,

@@ -315,15 +315,16 @@ def test_binning_openpmd_adapter():
     assert json.loads(backend.model_dump()["openPMDBackendConfig"]) == {"backend": "hdf5"}
 
 
-def test_binning_rejects_mixed_openpmd_forms():
-    with pytest.raises(ValueError, match="not both"):
-        _binning(openPMD=OpenPMDConfig(ext="h5"), openPMDExt="h5")
+def test_binning_defaults_when_openpmd_omitted():
+    backend = _binning().get_as_pypicongpu(time_step_size=1.0, num_steps=1)
+    assert backend.openPMDExtension is None
+    assert backend.openPMDInfix == "_%06T."
+    assert backend.model_dump()["openPMDBackendConfig"] is None
 
 
-def test_binning_legacy_fields_still_work():
-    backend = _binning(openPMDExt="h5", openPMDInfix="_%06T").get_as_pypicongpu(time_step_size=1.0, num_steps=1)
-    assert backend.openPMDExtension == "h5"
-    assert backend.openPMDInfix == "_%06T"
+def test_binning_only_unified_openpmd_field_remains():
+    openpmd_fields = [name for name in Binning.model_fields if name.lower().startswith("openpmd")]
+    assert openpmd_fields == ["openPMD"]
 
 
 # --------------------------------------------------------------------------- #
@@ -340,7 +341,6 @@ def _radiation(**kwargs):
 
 def _radiation_outputs(radiation):
     return {
-        "suffix": radiation.openPMDSuffix,
         "infix": radiation.openPMDInfix,
         "ext": radiation.openPMDExtension,
         "config": radiation.openPMDConfig,
@@ -351,7 +351,6 @@ def _radiation_outputs(radiation):
 
 def test_radiation_defaults_use_unified_config():
     assert _radiation_outputs(_radiation()) == {
-        "suffix": None,
         "infix": "_%06T_0_0_0",
         "ext": None,
         "config": None,
@@ -362,7 +361,6 @@ def test_radiation_defaults_use_unified_config():
 
 def test_radiation_explicit_empty_config_uses_unified_defaults():
     assert _radiation_outputs(_radiation(openPMD=OpenPMDConfig())) == {
-        "suffix": None,
         "infix": "_%06T_0_0_0",
         "ext": None,
         "config": None,
@@ -373,19 +371,13 @@ def test_radiation_explicit_empty_config_uses_unified_defaults():
 
 def test_radiation_explicit_infix_and_ext():
     outputs = _radiation_outputs(_radiation(openPMD=OpenPMDConfig(infix="_%T", ext="bp5")))
-    assert outputs["suffix"] is None
     assert outputs["infix"] == "_%T_0_0_0"
     assert outputs["ext"] == "bp5"
     assert outputs["config"] is None
 
 
-def test_radiation_legacy_suffix_still_wins():
-    outputs = _radiation_outputs(_radiation(open_pmd_suffix="_%T_0_0_0.h5"))
-    assert outputs["suffix"] == "_%T_0_0_0.h5"
-    # infix/extension still reflect the unified defaults; the C++ side lets the
-    # explicit suffix override win.
-    assert outputs["infix"] == "_%06T_0_0_0"
-    assert outputs["ext"] is None
+def test_radiation_deprecated_open_pmd_fields_are_gone():
+    assert not [name for name in Radiation.model_fields if name.startswith("open_pmd")]
 
 
 def test_radiation_cli_mapping():
@@ -398,7 +390,6 @@ def test_radiation_cli_mapping():
         checkpoint_extension="h5",
         checkpoint_backend_config={"backend": "hdf5"},
     )
-    assert radiation.openPMDSuffix is None
     assert radiation.openPMDInfix == "_%06T_0_0_0"
     assert radiation.openPMDExtension == "bp5"
     assert radiation.openPMDCheckpointExtension == "h5"
@@ -411,24 +402,6 @@ def test_radiation_checkpoint_extensions_default_to_omit():
     radiation = _radiation(openPMD=OpenPMDConfig(ext="h5"))
     assert radiation.openPMDCheckpointExtension is None
     assert radiation.openPMDCheckpointConfig is None
-
-
-def test_radiation_deprecated_checkpoint_aliases_still_work():
-    radiation = _radiation(
-        open_pmd_checkpoint_extension="bp5",
-        open_pmd_checkpoint_config='{"backend":"adios2"}',
-    )
-    assert radiation.openPMDCheckpointExtension == "bp5"
-    assert radiation.openPMDCheckpointConfig == '{"backend":"adios2"}'
-
-
-def test_radiation_rejects_mixed_openpmd_forms():
-    with pytest.raises(ValueError, match="not both"):
-        _radiation(openPMD=OpenPMDConfig(ext="h5"), open_pmd_suffix="_%T_0_0_0.h5")
-    with pytest.raises(ValueError, match="not both"):
-        _radiation(checkpoint_extension="h5", open_pmd_checkpoint_extension="h5")
-    with pytest.raises(ValueError, match="not both"):
-        _radiation(checkpoint_backend_config={"backend": "hdf5"}, open_pmd_checkpoint_config="{}")
 
 
 # --------------------------------------------------------------------------- #
@@ -476,7 +449,6 @@ def test_collision_guard_rejects_two_radiation_plugins_for_one_species():
 
 def test_collision_guard_sees_radiation_default_infix():
     config = _radiation().get_as_pypicongpu(time_step_size=1.0, num_steps=10).config
-    assert config.openPMDSuffix is None
     assert config.openPMDInfix == "_%06T_0_0_0"
     plugin = RadiationPlugin.model_construct(
         config=config, species=[SimpleNamespace(name="electron")], period=PyTimeStepSpec([])
@@ -510,4 +482,4 @@ def test_wildcard_result_path_requires_exactly_one_match(tmp_path):
 
 def test_binning_result_path_uses_wildcard_without_extension(tmp_path):
     assert Path(str(_binning().result_path(tmp_path))).name.endswith("_%06T.*")
-    assert Path(str(_binning(openPMDExt="h5").result_path(tmp_path))).name.endswith("_%06T.h5")
+    assert Path(str(_binning(openPMD=OpenPMDConfig(ext="h5")).result_path(tmp_path))).name.endswith("_%06T.h5")

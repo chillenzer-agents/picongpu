@@ -8,6 +8,7 @@ import json
 import re
 import types
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from pydantic import ValidationError
@@ -28,7 +29,6 @@ from picongpu.pypicongpu.output.radiation import RadiationPlugin
 from picongpu.pypicongpu.output.timestepspec import Spec, TimeStepSpec as PyTimeStepSpec
 from picongpu.pypicongpu.rendering.renderer import Renderer as RealRenderer
 from picongpu.pypicongpu.runner import _check_output_collisions
-from types import SimpleNamespace
 
 
 # --------------------------------------------------------------------------- #
@@ -40,8 +40,6 @@ def test_model_defaults():
     assert config.ext is None
     assert config.infix == "_%06T"
     assert config.backend_config is None
-    assert config.backend_config_restart is None
-    assert config.checkpoint_ext is None
     assert config.data_preparation_strategy is None
     assert config.particle_io_chunk_size is None
     assert config._explicit() == set()
@@ -91,20 +89,27 @@ def test_backend_config_accepts_model_dict_and_string():
 # validate_for / for_consumer
 # --------------------------------------------------------------------------- #
 def test_validate_for_rejects_unsupported_explicit_fields():
-    config = OpenPMDConfig(file="x", checkpoint_ext="h5")
+    config = OpenPMDConfig(file="x")
     with pytest.raises(ValueError, match="not supported by Checkpoint"):
         config.validate_for(Checkpoint)
     # Defaults that a consumer does not support are not "explicit" and pass.
     assert OpenPMDConfig(ext="h5").validate_for(Checkpoint) is not None
 
 
+def test_removed_consumer_specific_fields_are_rejected():
+    with pytest.raises(ValidationError):
+        OpenPMDConfig(backend_config_restart={"backend": "hdf5"})
+    with pytest.raises(ValidationError):
+        OpenPMDConfig(checkpoint_ext="h5")
+
+
 def test_for_consumer_drops_and_warns_and_materialises_supported_defaults():
-    config = OpenPMDConfig(file="x", ext="bp5", backend_config_restart={"backend": "hdf5"})
+    config = OpenPMDConfig(file="x", ext="bp5", backend_config={"backend": "hdf5"})
     with pytest.warns(UserWarning, match="Dropping openPMD options"):
         adapted = config.for_consumer(Checkpoint)
     assert adapted.file is None
     assert adapted.ext == "bp5"
-    assert adapted.backend_config_restart is not None
+    assert adapted.backend_config == OpenPMDBackendConfig(backend="hdf5")
     # infix is materialised even though it was only a default
     assert adapted.infix == "_%06T"
     assert "infix" in adapted.model_fields_set
@@ -135,9 +140,9 @@ def test_checkpoint_legacy_openpmd_dict_is_coerced():
     assert config.ext == "bp5"
     assert config.infix == "_%T"
     assert config.backend_config == OpenPMDBackendConfig(backend="hdf5")
-    assert config.backend_config_restart == '{"backend":"adios2"}'
     assert config.data_preparation_strategy == "doubleBuffer"
     assert config.particle_io_chunk_size == 7
+    assert checkpoint.restart_backend_config == '{"backend":"adios2"}'
 
 
 @pytest.mark.parametrize("key", ["file", "range", "toml", "pluginConfig"])
@@ -161,10 +166,10 @@ def test_checkpoint_cli_arg_mapping():
         openPMD=OpenPMDConfig(
             ext="bp5",
             backend_config={"backend": "hdf5"},
-            backend_config_restart='{"backend":"adios2"}',
             data_preparation_strategy="doubleBuffer",
             particle_io_chunk_size=11,
         ),
+        restart_backend_config='{"backend":"adios2"}',
     ).get_as_pypicongpu(time_step_size=1.0, num_steps=10)
     args = {entry["name"]: entry["value"] for entry in checkpoint.openPMD_args}
     assert args["ext"] == "bp5"
@@ -328,9 +333,9 @@ def test_radiation_cli_mapping():
             ext="bp5",
             infix="_%06T",
             backend_config={"backend": "adios2"},
-            backend_config_restart={"backend": "hdf5"},
-            checkpoint_ext="h5",
-        )
+        ),
+        checkpoint_extension="h5",
+        checkpoint_backend_config={"backend": "hdf5"},
     )
     assert radiation.openPMDSuffix is None
     assert radiation.openPMDInfix == "_%06T_0_0_0"
@@ -341,9 +346,19 @@ def test_radiation_cli_mapping():
     assert radiation.openPMD is not None
 
 
-def test_radiation_checkpoint_extension_falls_back_to_ext():
+def test_radiation_checkpoint_extensions_default_to_omit():
     radiation = _radiation(openPMD=OpenPMDConfig(ext="h5"))
-    assert radiation.openPMDCheckpointExtension == "h5"
+    assert radiation.openPMDCheckpointExtension is None
+    assert radiation.openPMDCheckpointConfig is None
+
+
+def test_radiation_deprecated_checkpoint_aliases_still_work():
+    radiation = _radiation(
+        open_pmd_checkpoint_extension="bp5",
+        open_pmd_checkpoint_config='{"backend":"adios2"}',
+    )
+    assert radiation.openPMDCheckpointExtension == "bp5"
+    assert radiation.openPMDCheckpointConfig == '{"backend":"adios2"}'
 
 
 def test_radiation_legacy_suffix_still_emitted():
@@ -356,6 +371,10 @@ def test_radiation_legacy_suffix_still_emitted():
 def test_radiation_rejects_mixed_openpmd_forms():
     with pytest.raises(ValueError, match="not both"):
         _radiation(openPMD=OpenPMDConfig(ext="h5"), open_pmd_suffix="_%T_0_0_0.h5")
+    with pytest.raises(ValueError, match="not both"):
+        _radiation(checkpoint_extension="h5", open_pmd_checkpoint_extension="h5")
+    with pytest.raises(ValueError, match="not both"):
+        _radiation(checkpoint_backend_config={"backend": "hdf5"}, open_pmd_checkpoint_config="{}")
 
 
 # --------------------------------------------------------------------------- #

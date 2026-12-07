@@ -88,9 +88,6 @@ class OpenPMDConfig(BaseModel):
     C++ side then uses ``openPMD::getDefaultExtension()`` (build-dependent)."""
     infix: str = "_%06T"
     backend_config: OpenPMDBackendConfig | str | None = None
-    backend_config_restart: OpenPMDBackendConfig | str | None = None
-    checkpoint_ext: str | None = None
-    """Radiation checkpoint extension; ``None`` falls back to :attr:`ext`."""
     data_preparation_strategy: Literal["mappedMemory", "doubleBuffer"] | None = None
     particle_io_chunk_size: int | None = Field(None, gt=0)
 
@@ -113,7 +110,7 @@ class OpenPMDConfig(BaseModel):
     def _map_legacy_strategy_aliases(cls, value):
         return {"adios": "doubleBuffer", "hdf5": "mappedMemory"}.get(value, value)
 
-    @field_validator("backend_config", "backend_config_restart", mode="before")
+    @field_validator("backend_config", mode="before")
     @classmethod
     def _normalise_empty_backend_config(cls, value):
         # An explicit-but-empty backend config is equivalent to no configuration
@@ -161,10 +158,6 @@ class OpenPMDConfig(BaseModel):
             )
         values = {name: getattr(self, name) for name in supported if getattr(self, name) is not None}
         return type(self)(**values)
-
-    def checkpoint_extension(self) -> str | None:
-        """The radiation checkpoint extension, falling back to :attr:`ext`."""
-        return self.checkpoint_ext if self.checkpoint_ext is not None else self.ext
 
     def full_filename(self):
         file = self.file if self.file is not None else "simData"

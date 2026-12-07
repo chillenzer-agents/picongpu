@@ -6,14 +6,51 @@ License: GPLv3+
 """
 
 from pathlib import Path
+from typing import ClassVar
 
 from picmistandard import PICMI_Diagnostic
-from pydantic import Field, model_validator
+from pydantic import AliasChoices, Field, field_validator, model_validator
 
 from picongpu.picmi._copy_attributes import default_converts_to
 
 from ...pypicongpu.output.checkpoint import Checkpoint as PyPIConGPUCheckpoint
+from ...pypicongpu.output.openpmd_plugin import OpenPMDConfig
 from .timestepspec import TimeStepSpec
+
+#: openPMD options the checkpoint consumer supports.
+_OPENPMD_FIELDS: frozenset[str] = frozenset(
+    {"ext", "infix", "backend_config", "backend_config_restart", "data_preparation_strategy", "particle_io_chunk_size"}
+)
+
+#: Legacy raw-dict spellings (the former ``openPMD`` dict) mapped onto the model.
+_LEGACY_OPENPMD_KEYS = {
+    "json": "backend_config",
+    "backendConfig": "backend_config",
+    "jsonRestart": "backend_config_restart",
+    "backendConfigRestart": "backend_config_restart",
+    "dataPreparationStrategy": "data_preparation_strategy",
+    "particleIOChunkSize": "particle_io_chunk_size",
+    "ext": "ext",
+    "infix": "infix",
+}
+
+#: Legacy keys that checkpoints cannot support; reject them with a clear message.
+_UNSUPPORTED_OPENPMD_KEYS = frozenset({"file", "range", "toml", "pluginConfig"})
+
+
+def _coerce_legacy_openpmd_dict(value: dict) -> OpenPMDConfig:
+    mapped: dict = {}
+    for key, item in value.items():
+        if key in _UNSUPPORTED_OPENPMD_KEYS:
+            raise ValueError(
+                f"openPMD option {key!r} is not supported for checkpoints; "
+                f"supported options are {sorted(_OPENPMD_FIELDS)}."
+            )
+        target = _LEGACY_OPENPMD_KEYS.get(key, key)
+        if target in mapped:
+            raise ValueError(f"openPMD option {target!r} was supplied more than once (as {key!r}).")
+        mapped[target] = item
+    return OpenPMDConfig(**mapped)
 
 
 @default_converts_to(PyPIConGPUCheckpoint)
@@ -28,6 +65,8 @@ class Checkpoint(PICMI_Diagnostic):
     """
 
     model_config = {"arbitrary_types_allowed": True}
+
+    OPENPMD_FIELDS: ClassVar[frozenset[str]] = _OPENPMD_FIELDS
 
     period: TimeStepSpec | None = Field(default=None, description="Specify on which time steps to create checkpoints.")
     timePeriod: int | None = Field(
@@ -54,7 +93,39 @@ class Checkpoint(PICMI_Diagnostic):
     restartLoop: int | None = Field(
         default=None, ge=0, description="Number of times to restart the simulation after it finishes."
     )
-    openPMD: dict | None = Field(default=None, description="Dictionary of openPMD-specific settings.")
+    openPMD: OpenPMDConfig | None = Field(
+        default=None,
+        validation_alias=AliasChoices("openPMD", "backend_config"),
+        description=(
+            "openPMD-specific settings for checkpoints. ``openPMD=`` is canonical; "
+            "``backend_config=`` is accepted as an alias for the whole configuration. "
+            "A legacy options dictionary (with keys such as ``json``/``backendConfig``) "
+            "is also accepted."
+        ),
+    )
+
+    @field_validator("openPMD", mode="before")
+    @classmethod
+    def _coerce_openpmd(cls, value):
+        if isinstance(value, dict):
+            return _coerce_legacy_openpmd_dict(value)
+        return value
+
+    @field_validator("openPMD", mode="after")
+    @classmethod
+    def _validate_openpmd(cls, value):
+        if value is not None:
+            value.validate_for(cls)
+        return value
+
+    @model_validator(mode="before")
+    @classmethod
+    def _reject_ambiguous_openpmd(cls, data):
+        if isinstance(data, dict) and "openPMD" in data and "backend_config" in data:
+            raise ValueError(
+                "Specify the checkpoint openPMD configuration either as 'openPMD=' or 'backend_config=', not both."
+            )
+        return data
 
     @model_validator(mode="after")
     def _validate(self):

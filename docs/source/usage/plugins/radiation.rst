@@ -291,8 +291,14 @@ Command line option                                      Description
                                                          This option enables accumulation of data in parallel into multiple temporary arrays, thereby increasing the utilization of
                                                          the device by increasing the memory footprint
                                                          Default: ``2``
-``--<species>_radiation.openPMDSuffix``                  This sets the suffix for openPMD filename extension and iteration expansion pattern.
-                                                         Default`: ``_%T_0_0_0.h5``
+``--<species>_radiation.openPMDInfix``                   Infix for the openPMD filename (iteration expansion pattern).
+                                                         Default: ``_%T_0_0_0``
+``--<species>_radiation.openPMDExtension``               openPMD filename extension without a leading dot.
+                                                         The default is ``openPMD::getDefaultExtension()``, matching the
+                                                         openPMD writer and the binning plugin.
+``--<species>_radiation.openPMDSuffix``                  Deprecated complete suffix override (iteration pattern and extension).
+                                                         If set explicitly, it is used verbatim and ``openPMDInfix`` and
+                                                         ``openPMDExtension`` are ignored.
 ``--<species>_radiation.openPMDCheckpointExtension``     Set filename extension for openPMD checkpoints.
                                                          Default: ``h5``
 ``--<species>_radiation.openPMDConfig``                  Give JSON/TOML configuration for initializing openPMD.

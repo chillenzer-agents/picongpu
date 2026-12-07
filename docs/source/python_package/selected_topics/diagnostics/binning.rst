@@ -42,8 +42,13 @@ Parameters:
 * ``period``:
   the :ref:`time steps <time-steps>` at which to notify
   (i.e. bin) the particles; the default is every step.
-* ``openPMDExt`` / ``openPMDInfix`` / ``openPMDBackendConfig`` / ``dumpPeriod``:
-  the output format details;
+* ``openPMD``:
+  an :class:`~picongpu.picmi.diagnostics.OpenPMDConfig`
+  (``ext``, ``infix``, ``backend_config``) for the output format; the older
+  ``openPMDExt`` / ``openPMDInfix`` / ``openPMDBackendConfig`` spelling is
+  deprecated (do not use both).
+* ``dumpPeriod``:
+  the output period;
   the output is written as openPMD to
   ``simOutput/binningOpenPMD/<name>_%06T.bp5`` by default.
 

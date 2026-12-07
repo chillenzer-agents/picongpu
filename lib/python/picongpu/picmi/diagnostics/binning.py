@@ -160,7 +160,7 @@ class Binning(PICMI_Diagnostic):
             config = self.openPMD.for_consumer(Binning, quiet=True)
             config = config.model_copy(update={"file": self.name})
         else:
-            config = OpenPMDConfig(file=self.name, ext=self.openPMDExt or ".bp5", infix=self.openPMDInfix or "_%06T")
+            config = OpenPMDConfig(file=self.name, ext=self.openPMDExt, infix=self.openPMDInfix or "_%06T")
         return config.result_path(prefix_path=Path(prefix_path) / "simOutput" / "binningOpenPMD")
 
     def get_as_pypicongpu(

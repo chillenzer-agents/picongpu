@@ -4,6 +4,7 @@ Copyright 2026 PIConGPU contributors
 License: GPLv3+
 """
 
+import importlib.util
 import json
 import re
 import types
@@ -29,6 +30,16 @@ from picongpu.pypicongpu.output.radiation import RadiationPlugin
 from picongpu.pypicongpu.output.timestepspec import Spec, TimeStepSpec as PyTimeStepSpec
 from picongpu.pypicongpu.rendering.renderer import Renderer as RealRenderer
 from picongpu.pypicongpu.runner import _check_output_collisions
+
+
+# The wildcard resolver is import-light; load it directly from the end-to-end
+# helper module so the quick suite can exercise it without the e2e package
+# context (which has no ``__init__`` at the ``test`` level).
+_RESOLVER_PATH = Path(__file__).resolve().parents[3] / "end_to_end" / "wildcard_resolution.py"
+_RESOLVER_SPEC = importlib.util.spec_from_file_location("wildcard_resolution", _RESOLVER_PATH)
+_RESOLVER = importlib.util.module_from_spec(_RESOLVER_SPEC)
+_RESOLVER_SPEC.loader.exec_module(_RESOLVER)
+resolve_wildcard_path = _RESOLVER.resolve_wildcard_path
 
 
 # --------------------------------------------------------------------------- #
@@ -471,3 +482,32 @@ def test_collision_guard_sees_radiation_default_infix():
         config=config, species=[SimpleNamespace(name="electron")], period=PyTimeStepSpec([])
     )
     assert _check_output_collisions([plugin]) is None
+
+
+# --------------------------------------------------------------------------- #
+# Wildcard result-path resolution
+# --------------------------------------------------------------------------- #
+def test_wildcard_result_path_resolves_single_match(tmp_path):
+    dump = NativeFieldDump(fieldname="E")
+    predicted = Path(str(dump.result_path(tmp_path)).replace("%06T", "000000"))
+    assert predicted.name.endswith(".*")
+    target = predicted.parent / predicted.name.replace("*", "bp5")
+    target.parent.mkdir(parents=True)
+    target.write_text("")
+    assert resolve_wildcard_path(predicted) == target
+
+
+def test_wildcard_result_path_requires_exactly_one_match(tmp_path):
+    predicted = tmp_path / "series_000000.*"
+    with pytest.raises(FileNotFoundError, match="No file matches"):
+        resolve_wildcard_path(predicted)
+
+    (tmp_path / "series_000000.bp5").write_text("")
+    (tmp_path / "series_000000.h5").write_text("")
+    with pytest.raises(FileNotFoundError, match="Ambiguous"):
+        resolve_wildcard_path(predicted)
+
+
+def test_binning_result_path_uses_wildcard_without_extension(tmp_path):
+    assert Path(str(_binning().result_path(tmp_path))).name.endswith("_%06T.*")
+    assert Path(str(_binning(openPMDExt="h5").result_path(tmp_path))).name.endswith("_%06T.h5")

@@ -67,7 +67,7 @@ def backend_config_to_str(value: OpenPMDBackendConfig | str | None) -> str | Non
         return None
     if isinstance(value, str):
         return value
-    return json.dumps(value.model_dump(mode="json", exclude_none=True), separators=(",", ":"))
+    return json.dumps(value.model_dump(mode="json", exclude_none=True))
 
 
 class OpenPMDConfig(BaseModel):

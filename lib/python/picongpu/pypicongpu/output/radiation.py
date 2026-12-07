@@ -214,10 +214,12 @@ class RadiationPluginConfig(BaseModel):
         ),
     )
 
-    open_pmd_suffix: str = Field(
-        "_%T_0_0_0.h5",
+    open_pmd_suffix: str | None = Field(
+        default=None,
         exclude=True,
-        description=("Deprecated: full openPMD suffix override. Prefer ``openPMD=OpenPMDConfig(infix=..., ext=...)``."),
+        description=(
+            "Deprecated explicit full openPMD suffix override. Prefer ``openPMD=OpenPMDConfig(infix=..., ext=...)``."
+        ),
     )
 
     checkpoint_extension: str | None = Field(
@@ -305,25 +307,26 @@ class RadiationPluginConfig(BaseModel):
             )
         return self
 
-    def _consumer_openpmd(self) -> OpenPMDConfig | None:
-        if self.openPMD is None:
-            return None
-        return self.openPMD.for_consumer(RadiationPluginConfig, quiet=True)
+    def _consumer_openpmd(self) -> OpenPMDConfig:
+        # Without an explicit config, use the unified defaults: infix="_%06T"
+        # and ext=None (delegate to the C++ backend's default extension).
+        config = self.openPMD or OpenPMDConfig()
+        return config.for_consumer(RadiationPluginConfig, quiet=True)
 
     @computed_field
     def openPMDSuffix(self) -> str | None:
-        """Deprecated full suffix override (only used without ``openPMD``)."""
-        return None if self.openPMD is not None else self.open_pmd_suffix
+        """Deprecated explicit full suffix override (wins over infix/extension)."""
+        if "open_pmd_suffix" in self.model_fields_set and self.open_pmd_suffix is not None:
+            return self.open_pmd_suffix
+        return None
 
     @computed_field
     def openPMDInfix(self) -> str | None:
-        config = self._consumer_openpmd()
-        return None if config is None else config.infix + "_0_0_0"
+        return self._consumer_openpmd().infix + "_0_0_0"
 
     @computed_field
     def openPMDExtension(self) -> str | None:
-        config = self._consumer_openpmd()
-        return None if config is None else config.ext
+        return self._consumer_openpmd().ext
 
     @computed_field
     def openPMDCheckpointExtension(self) -> str | None:
@@ -335,10 +338,11 @@ class RadiationPluginConfig(BaseModel):
 
     @computed_field
     def openPMDConfig(self) -> str | None:
-        if self.openPMD is None:
+        if self.openPMD is not None:
+            return backend_config_to_str(self.openPMD.backend_config)
+        if "open_pmd_config" in self.model_fields_set:
             return self.open_pmd_config
-        config = self._consumer_openpmd()
-        return backend_config_to_str(config.backend_config)
+        return None
 
     @computed_field
     def openPMDCheckpointConfig(self) -> str | None:

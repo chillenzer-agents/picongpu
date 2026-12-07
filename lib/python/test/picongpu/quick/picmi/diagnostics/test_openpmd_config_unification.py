@@ -327,6 +327,56 @@ def _radiation(**kwargs):
     )
 
 
+def _radiation_outputs(radiation):
+    return {
+        "suffix": radiation.openPMDSuffix,
+        "infix": radiation.openPMDInfix,
+        "ext": radiation.openPMDExtension,
+        "config": radiation.openPMDConfig,
+        "checkpoint_ext": radiation.openPMDCheckpointExtension,
+        "checkpoint_config": radiation.openPMDCheckpointConfig,
+    }
+
+
+def test_radiation_defaults_use_unified_config():
+    assert _radiation_outputs(_radiation()) == {
+        "suffix": None,
+        "infix": "_%06T_0_0_0",
+        "ext": None,
+        "config": None,
+        "checkpoint_ext": None,
+        "checkpoint_config": None,
+    }
+
+
+def test_radiation_explicit_empty_config_uses_unified_defaults():
+    assert _radiation_outputs(_radiation(openPMD=OpenPMDConfig())) == {
+        "suffix": None,
+        "infix": "_%06T_0_0_0",
+        "ext": None,
+        "config": None,
+        "checkpoint_ext": None,
+        "checkpoint_config": None,
+    }
+
+
+def test_radiation_explicit_infix_and_ext():
+    outputs = _radiation_outputs(_radiation(openPMD=OpenPMDConfig(infix="_%T", ext="bp5")))
+    assert outputs["suffix"] is None
+    assert outputs["infix"] == "_%T_0_0_0"
+    assert outputs["ext"] == "bp5"
+    assert outputs["config"] is None
+
+
+def test_radiation_legacy_suffix_still_wins():
+    outputs = _radiation_outputs(_radiation(open_pmd_suffix="_%T_0_0_0.h5"))
+    assert outputs["suffix"] == "_%T_0_0_0.h5"
+    # infix/extension still reflect the unified defaults; the C++ side lets the
+    # explicit suffix override win.
+    assert outputs["infix"] == "_%06T_0_0_0"
+    assert outputs["ext"] is None
+
+
 def test_radiation_cli_mapping():
     radiation = _radiation(
         openPMD=OpenPMDConfig(
@@ -359,13 +409,6 @@ def test_radiation_deprecated_checkpoint_aliases_still_work():
     )
     assert radiation.openPMDCheckpointExtension == "bp5"
     assert radiation.openPMDCheckpointConfig == '{"backend":"adios2"}'
-
-
-def test_radiation_legacy_suffix_still_emitted():
-    radiation = _radiation(open_pmd_suffix="_%T_0_0_0.h5")
-    assert radiation.openPMDSuffix == "_%T_0_0_0.h5"
-    assert radiation.openPMDInfix is None
-    assert radiation.openPMDExtension is None
 
 
 def test_radiation_rejects_mixed_openpmd_forms():
@@ -418,3 +461,13 @@ def test_collision_guard_rejects_two_radiation_plugins_for_one_species():
     second = RadiationPlugin.model_construct(config=config, species=[species], period=PyTimeStepSpec([]))
     with pytest.raises(ValueError, match="Two radiation plugins"):
         _check_output_collisions([first, second])
+
+
+def test_collision_guard_sees_radiation_default_infix():
+    config = _radiation().get_as_pypicongpu(time_step_size=1.0, num_steps=10).config
+    assert config.openPMDSuffix is None
+    assert config.openPMDInfix == "_%06T_0_0_0"
+    plugin = RadiationPlugin.model_construct(
+        config=config, species=[SimpleNamespace(name="electron")], period=PyTimeStepSpec([])
+    )
+    assert _check_output_collisions([plugin]) is None

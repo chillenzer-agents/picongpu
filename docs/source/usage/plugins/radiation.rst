@@ -292,7 +292,7 @@ Command line option                                      Description
                                                          the device by increasing the memory footprint
                                                          Default: ``2``
 ``--<species>_radiation.openPMDInfix``                   Infix for the openPMD filename (iteration expansion pattern).
-                                                         Default: ``_%T_0_0_0``
+                                                         Default: ``_%06T_0_0_0``
 ``--<species>_radiation.openPMDExtension``               openPMD filename extension without a leading dot.
                                                          The default is ``openPMD::getDefaultExtension()``, matching the
                                                          openPMD writer and the binning plugin.

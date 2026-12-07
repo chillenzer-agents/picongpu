@@ -146,7 +146,7 @@ namespace picongpu
                 std::optional<::openPMD::Series> m_series;
                 /** Deprecated full suffix override. Empty means "derive from infix and extension". */
                 std::string openPMDSuffix;
-                std::string openPMDInfix = "_%T_0_0_0";
+                std::string openPMDInfix = "_%06T_0_0_0";
                 std::string openPMDExtension = openPMD::getDefaultExtension();
                 std::string openPMDExtensionCheckpointing
                     = openPMD::getDefaultExtension(openPMD::ExtensionPreference::ADIOS);
@@ -236,7 +236,7 @@ namespace picongpu
                         "DEPRECATED: complete openPMD file suffix (iteration pattern and extension). "
                         "If set, it is used verbatim and openPMDInfix/openPMDExtension are ignored.")(
                         (pluginPrefix + ".openPMDInfix").c_str(),
-                        po::value<std::string>(&openPMDInfix)->default_value("_%T_0_0_0"),
+                        po::value<std::string>(&openPMDInfix)->default_value("_%06T_0_0_0"),
                         "Infix for the openPMD filename (iteration expansion pattern).")(
                         (pluginPrefix + ".openPMDExtension").c_str(),
                         po::value<std::string>(&openPMDExtension)->default_value(openPMD::getDefaultExtension()),

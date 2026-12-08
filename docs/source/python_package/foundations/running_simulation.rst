@@ -173,6 +173,11 @@ The Workflow
 in the `Common Workflow Language (CWL) <https://www.commonwl.org/>`__
 (version 1.2),
 which is written into the setup directory as ``workflow/workflow.cwl``.
+If a shared repository is configured
+(see :ref:`Publishing Setups to a Shared Repository <configuring_env_shared_repo>`),
+``simulation.run()`` publishes the generated setup there before the workflow starts.
+This is opt-in: without ``shared_repo`` in the runtime configuration nothing is pushed,
+and ``simulation.write_input_file()`` never publishes.
 The workflow consists of four steps:
 
 1. **build**

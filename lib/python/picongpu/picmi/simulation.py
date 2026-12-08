@@ -28,7 +28,7 @@ from pydantic import (
     model_validator,
 )
 
-from picongpu import pypicongpu, templates
+from picongpu import pypicongpu, rc_params, templates
 from picongpu.picmi import constants
 from picongpu.picmi.applied_field import AnyAppliedField, combine_applied_fields
 from picongpu.picmi.diagnostics.field_dump import NativeFieldDump, _FieldDump
@@ -53,6 +53,7 @@ from picongpu.picmi._species_requirements import (
 )
 from picongpu.picmi.memory_config import MemoryConfig
 from picongpu.picmi.precision_config import PrecisionConfig
+from picongpu.pypicongpu import shared_repo
 from picongpu.pypicongpu.backgroundfield import BackgroundField as PyPIConGPUBackgroundField
 from picongpu.pypicongpu.output.openpmd_plugin import FieldDump as PyPIConGPUFieldDump
 from picongpu.pypicongpu.output.openpmd_plugin import OpenPMDPlugin
@@ -791,6 +792,18 @@ class Simulation(picmistandard.PICMI_Simulation):
         """build and run PIConGPU simulation"""
         runner = self.picongpu_get_runner(setup_dir=setup_dir, run_dir=run_dir)
         runner.generate(**flags)
+        repository = rc_params.get("shared_repo")
+        if repository:
+            shared_repo.push_setup(
+                runner.setup_dir,
+                runner.run_uuid,
+                repository,
+                cache_dir=rc_params.get("shared_repo_cache"),
+                branch=rc_params.get("shared_repo_branch", "main"),
+                required=rc_params.get("shared_repo_required", False),
+                author=rc_params.get("author"),
+                email=rc_params.get("email"),
+            )
         runner.run()
 
     def picongpu_get_runner(self, **kwargs) -> Runner:

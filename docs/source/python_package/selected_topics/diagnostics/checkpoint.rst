@@ -39,9 +39,16 @@ Other parameters:
   the file-set prefix for the checkpoint files
   (the plugin appends the step number).
 * ``openPMD``:
-  a dictionary of openPMD-specific options
-  (``ext``, ``infix``, ``backendConfig``, ...)
-  for the checkpoint files.
+  an :class:`~picongpu.picmi.diagnostics.OpenPMDConfig` with write-side
+  checkpoint openPMD options (``ext``, ``infix``, ``backend_config``,
+  ``data_preparation_strategy``, ``particle_io_chunk_size``).
+  ``backend_config=`` is accepted as an alias for the whole configuration.
+  The former raw options dictionary (``json``/``backendConfig``/...) is still
+  accepted for compatibility.
+* ``restart_backend_config``:
+  the read-side openPMD backend configuration for restarting
+  (``--checkpoint.openPMD.backendConfigRestart``); the legacy dictionary keys
+  ``jsonRestart``/``backendConfigRestart`` map to it.
 
 Restarting a run
 ----------------

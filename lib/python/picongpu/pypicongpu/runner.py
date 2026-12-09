@@ -33,9 +33,97 @@ from rocrate.rocrate import ROCrate
 from picongpu import core, rc_params
 from picongpu.templates import path as tpath
 
+from .output import Binning, Checkpoint, OpenPMDPlugin, RadiationPlugin
+from .output.openpmd_plugin import OpenPMDConfig
 from .rendering import Renderer
 from .simulation import Simulation
 from .util import alt
+
+
+def _series_parts(directory, file, infix, ext):
+    """Resolve ``(directory, file+infix, extension)`` for collision detection.
+
+    Absolute ``file`` values override the directory.  ``ext=None`` means the
+    real extension is only known once openPMD picks its backend, so it is kept
+    as a wildcard.
+    """
+    from os.path import normpath
+
+    path = Path(file)
+    if path.is_absolute():
+        return (normpath(str(path.parent)), path.name + infix, ext)
+    return (normpath(str(directory)), file + infix, ext)
+
+
+def _series_collision(left, right) -> bool:
+    left_dir, left_stem, left_ext = left
+    right_dir, right_stem, right_ext = right
+    return (
+        left_dir == right_dir
+        and left_stem == right_stem
+        and (left_ext == right_ext or left_ext is None or right_ext is None)
+    )
+
+
+def _check_output_collisions(output) -> None:
+    """Reject output destinations that would silently overwrite each other.
+
+    openPMD's ``Access::CREATE`` truncates an existing series, so two consumers
+    resolving to the same ``(directory, file+infix, extension)`` are a hard
+    error rather than a warning.
+    """
+    entries: list[tuple[str, tuple[str, str, str | None]]] = []
+    binner_names: set[str] = set()
+    radiation_species: set[str] = set()
+
+    for plugin in output or []:
+        if isinstance(plugin, OpenPMDPlugin):
+            config = plugin.config
+            file = config.file if config.file is not None else "simData"
+            entries.append(
+                (f"openPMD dump ({file!r})", _series_parts("simOutput/openPMD", file, config.infix, config.ext))
+            )
+        elif isinstance(plugin, Checkpoint):
+            config = plugin.openPMD or OpenPMDConfig()
+            directory = plugin.directory if plugin.directory is not None else "checkpoints"
+            directory = Path(directory)
+            if not directory.is_absolute():
+                directory = Path("simOutput") / directory
+            file = plugin.file if plugin.file is not None else "checkpoint"
+            entries.append((f"checkpoint ({file!r})", _series_parts(directory, file, config.infix, config.ext)))
+        elif isinstance(plugin, Binning):
+            name = plugin.binner_name
+            if name in binner_names:
+                raise ValueError(f"Duplicate binner name {name!r}; each binning output name must be unique.")
+            binner_names.add(name)
+            infix = plugin.openPMDInfix if plugin.openPMDInfix is not None else "_%06T."
+            # Mirror the C++ normalisation: a trailing dot is dropped and the infix
+            # is separated from the name by an underscore.
+            infix = infix[:-1] if infix.endswith(".") else infix
+            if infix and not infix.startswith("_"):
+                infix = "_" + infix
+            entries.append((f"binning ({name!r})", ("", name + infix, plugin.openPMDExtension)))
+        elif isinstance(plugin, RadiationPlugin):
+            config = plugin.config
+            infix, extension = config.openPMDInfix or "", config.openPMDExtension
+            for species in plugin.species:
+                name = species.name
+                if name in radiation_species:
+                    raise ValueError(
+                        f"Two radiation plugins write output for species {name!r}; "
+                        "configure a single radiation plugin per species."
+                    )
+                radiation_species.add(name)
+                entries.append((f"radiation ({name!r})", ("", f"{name}_radAmplitudes{infix}", extension)))
+
+    for index, (left_label, left) in enumerate(entries):
+        for right_label, right in entries[index + 1 :]:
+            if _series_collision(left, right):
+                raise ValueError(
+                    "Output collision: " + left_label + " and " + right_label + " resolve to the same "
+                    "openPMD series " + repr(left) + " / " + repr(right) + ". openPMD's Access::CREATE would "
+                    "silently truncate one of them; give them distinct file/ext/infix values."
+                )
 
 
 def _reject_name_alias_ambiguity(cls, data):
@@ -284,6 +372,9 @@ class Runner(BaseModel):
         logging.info("rendering templates...")
         # This is kind of a dirty hack:
         self.sim.spread_directory_information(self.setup_dir)
+        # Reject colliding output series before any file is created: openPMD's
+        # Access::CREATE silently truncates an existing series.
+        _check_output_collisions(self.sim.output)
         # check 1 (implicit): according to schema?
         context = self.sim.get_rendering_context()
         # check 2: structure suitable for renderer?

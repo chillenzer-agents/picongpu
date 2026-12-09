@@ -161,8 +161,7 @@ def _binning(backend_config):
         ],
         species=electron,
         period=TimeStepSpec[:],
-        openPMDBackendConfig=backend_config,
-        openPMDExt="h5",
+        openPMD=OpenPMDConfig(backend_config=backend_config, ext="h5"),
     )
 
 
@@ -185,7 +184,7 @@ def test_binning_none_backend_config_yields_no_transport():
 def test_binning_accepts_plain_dict():
     """The shared model also accepts a plain dict (coerced), preserving the prior call style."""
     b = _binning({"hdf5": {"dataset": {"chunks": "auto"}}})
-    assert isinstance(b.openPMDBackendConfig, OpenPMDBackendConfig)
+    assert isinstance(b.openPMD.backend_config, OpenPMDBackendConfig)
     serialized = b.get_as_pypicongpu(time_step_size=1.0, num_steps=1).model_dump()["openPMDBackendConfig"]
     assert json.loads(serialized) == {"hdf5": {"dataset": {"chunks": "auto"}}}
 

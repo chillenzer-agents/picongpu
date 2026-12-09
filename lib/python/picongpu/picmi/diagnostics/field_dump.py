@@ -5,29 +5,20 @@ Authors: Julian Lenz
 License: GPLv3+
 """
 
-from os import PathLike
-from pathlib import Path
 from typing import Literal
 
-from picmistandard import PICMI_Diagnostic
-from pydantic import ConfigDict, computed_field
+from pydantic import computed_field
 
 from picongpu.picmi.particle_functor.particle_filter import FilteredSpecies
 from picongpu.picmi.species import Species
 from picongpu.pypicongpu.output.openpmd_plugin import NATIVE_FIELDS
-from .backend_config import BackendConfig, OpenPMDConfig
+from ._openpmd_diagnostic import OpenPMDDiagnostic
 from .timestepspec import TimeStepSpec
 from picongpu.picmi.particle_functor import ParticleFunctor
 
 
-class _FieldDump(PICMI_Diagnostic):
+class _FieldDump(OpenPMDDiagnostic):
     period: TimeStepSpec = TimeStepSpec[:]("steps")
-    options: BackendConfig = OpenPMDConfig(file="simData")
-
-    model_config = ConfigDict(arbitrary_types_allowed=True)
-
-    def result_path(self, prefix_path: PathLike):
-        return self.options.result_path(prefix_path=Path(prefix_path) / "simOutput" / "openPMD")
 
 
 class NativeFieldDump(_FieldDump):

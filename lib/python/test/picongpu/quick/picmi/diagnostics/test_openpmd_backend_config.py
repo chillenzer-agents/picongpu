@@ -50,7 +50,7 @@ def _rendered_backend_config(tmp_path, backend_config) -> dict:
         sources=[
             (
                 PyTimeStepSpec(specs=[Spec(start=0, stop=-1, step=1)]),
-                FieldDump(name="E", functor=None, filtername=None, species_name=None),
+                FieldDump(name="E", functor=None, filtername=None),
             )
         ],
         config=OpenPMDConfig(file="simData", backend_config=backend_config),
@@ -68,7 +68,7 @@ def test_backend_config_renders_nested_toml_table(tmp_path):
         sources=[
             (
                 PyTimeStepSpec(specs=[Spec(start=0, stop=-1, step=1)]),
-                FieldDump(name="E", functor=None, filtername=None, species_name=None),
+                FieldDump(name="E", functor=None, filtername=None),
             )
         ],
         config=OpenPMDConfig(file="simData", backend_config=_adios2_with_per_dataset_overrides()),

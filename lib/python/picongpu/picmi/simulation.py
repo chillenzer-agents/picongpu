@@ -31,7 +31,7 @@ from pydantic import (
 from picongpu import pypicongpu, templates
 from picongpu.picmi import constants
 from picongpu.picmi.applied_field import AnyAppliedField, combine_applied_fields
-from picongpu.picmi.diagnostics.field_dump import NativeFieldDump, _FieldDump
+from picongpu.picmi.diagnostics.field_dump import NativeFieldDump, _BuiltinDerivedFieldDump, _FieldDump
 from picongpu.picmi.diagnostics.particle_dump import ParticleDump
 from picongpu.picmi.diagnostics.phase_space import PhaseSpace
 from picongpu.picmi.distribution.AnalyticDistribution import AnalyticDistribution
@@ -43,7 +43,7 @@ from picongpu.picmi.interaction import (
 )
 from picongpu.picmi.interaction.collision import Collision, CollisionalPhysicsSetup
 from picongpu.picmi.interaction.ionization.fieldionization import FieldIonization
-from picongpu.picmi.species import _STANDARD_SHAPES, pusher_translation
+from picongpu.picmi.species import Species, _STANDARD_SHAPES, pusher_translation
 from picongpu.picmi._species_requirements import (
     SimpleDensityOperation,
     SimpleMomentumOperation,
@@ -54,6 +54,7 @@ from picongpu.picmi._species_requirements import (
 from picongpu.picmi.memory_config import MemoryConfig
 from picongpu.picmi.precision_config import PrecisionConfig
 from picongpu.pypicongpu.backgroundfield import BackgroundField as PyPIConGPUBackgroundField
+from picongpu.pypicongpu.output.openpmd_plugin import BuiltinFieldSolver
 from picongpu.pypicongpu.output.openpmd_plugin import FieldDump as PyPIConGPUFieldDump
 from picongpu.pypicongpu.output.openpmd_plugin import OpenPMDPlugin
 from picongpu.pypicongpu.runner import Runner
@@ -535,6 +536,35 @@ class Simulation(picmistandard.PICMI_Simulation):
 
     def _generate_openpmd_plugins(self, diagnostics, num_steps, default_particle_shape=None):
         diagnostics = list(diagnostics)
+
+        def _to_field_dump(diagnostic):
+            is_native = isinstance(diagnostic, NativeFieldDump)
+            is_builtin_derived = isinstance(diagnostic, _BuiltinDerivedFieldDump)
+            if is_native:
+                species = None
+                solver = None
+            else:
+                species = "species_" + (
+                    diagnostic.species.name
+                    if isinstance(diagnostic.species, Species)
+                    else diagnostic.species.species.name
+                )
+                if is_builtin_derived:
+                    solver_spec = diagnostic.get_builtin_solver()
+                    solver = BuiltinFieldSolver(type=solver_spec.type, needs_extra_slot=solver_spec.needs_extra_slot)
+                else:
+                    solver = None
+            functor = (
+                None if is_native or is_builtin_derived else diagnostic.functor.get_as_pypicongpu(mode="DerivedField")
+            )
+            return PyPIConGPUFieldDump(
+                name=diagnostic.fieldname,
+                species=species,
+                filtername=diagnostic.filtername,
+                builtin_solver=solver,
+                functor=functor,
+            )
+
         return [
             OpenPMDPlugin(
                 sources=[
@@ -542,14 +572,7 @@ class Simulation(picmistandard.PICMI_Simulation):
                         diagnostic.period.get_as_pypicongpu(time_step_size=self.time_step_size, num_steps=num_steps),
                         diagnostic.species.get_as_pypicongpu(default_particle_shape=default_particle_shape)
                         if isinstance(diagnostic, ParticleDump)
-                        else PyPIConGPUFieldDump(
-                            name=diagnostic.fieldname,
-                            filtername=diagnostic.filtername,
-                            species_name=None if isinstance(diagnostic, NativeFieldDump) else diagnostic.species_name,
-                            functor=None
-                            if isinstance(diagnostic, NativeFieldDump)
-                            else diagnostic.functor.get_as_pypicongpu(mode="DerivedField"),
-                        ),
+                        else _to_field_dump(diagnostic),
                     )
                     for diagnostic in filter(lambda x: x.options == options, diagnostics)
                 ],
@@ -637,10 +660,16 @@ class Simulation(picmistandard.PICMI_Simulation):
         functor. The functor translates its accessed attributes (e.g.
         ``momentumPrev1``) into the corresponding ``Attribute`` requirements.
         Particle filters are registered from ``FilteredSpecies`` instead.
+
+        Solver-backed built-in derived fields have no Python functor, but their
+        native C++ implementation still reads stored attributes. They declare
+        those explicitly via ``get_required_attributes()`` and register them
+        here as well, so e.g. ``LarmorPower`` gets ``momentumPrev1`` and
+        ``BoundElectronDensity`` gets ``boundElectrons``.
         """
         custom_templates = bool(self.picongpu_template_dir)
 
-        def register_species_walk(one_species, functors):
+        def register_species_walk(one_species, functors, direct_requirements=()):
             while hasattr(one_species, "species"):
                 # A FilteredSpecies wraps the owner species; its filter
                 # accesses attributes just like any diagnostic functor, so
@@ -653,6 +682,8 @@ class Simulation(picmistandard.PICMI_Simulation):
                 one_species = one_species.species
             for functor in functors:
                 one_species.register_requirements(functor.get_required_attributes())
+            for requirement in direct_requirements:
+                one_species.register_requirements([requirement])
 
         for diagnostic in self.diagnostics:
             functors = [
@@ -660,15 +691,28 @@ class Simulation(picmistandard.PICMI_Simulation):
                 for name in ("functor", "deposition_functor")
                 if (functor := getattr(diagnostic, name, None)) is not None
             ] + [axis.functor for axis in getattr(diagnostic, "axes", None) or []]
+            # Built-in derived fields have no Python functor; they declare the
+            # stored attributes their native C++ implementation reads instead.
+            direct_requirements = (
+                diagnostic.get_required_attributes() if isinstance(diagnostic, _BuiltinDerivedFieldDump) else []
+            )
+            species = getattr(diagnostic, "species", None)
+            species_entries = species if isinstance(species, list) else [species]
+            # A filtered species registers its filter's requirements inside
+            # register_species_walk even when the diagnostic itself declares no
+            # functor/requirements (e.g. MacroCounter, whose native attribute
+            # reads no stored identifier). Do not skip the walk for those.
+            has_filtered_species = any(entry is not None and hasattr(entry, "species") for entry in species_entries)
+            if not functors and not direct_requirements and not has_filtered_species:
+                continue
             # Custom templates may extend speciesAttributes.param, so unknown
             # attribute names must only be rejected when the packaged templates
             # (and hence the Python registry) are authoritative.
             for functor in functors:
                 functor._has_custom_templates = custom_templates
-            species = getattr(diagnostic, "species", None)
-            for one_species in species if isinstance(species, list) else [species]:
+            for one_species in species_entries:
                 if one_species is not None:
-                    register_species_walk(one_species, functors)
+                    register_species_walk(one_species, functors, direct_requirements)
 
         # Species wrapped in filters in interactions (collision pairs, screening
         # species) access attributes exactly like diagnostic species, but are

@@ -384,6 +384,51 @@ By default it raises an exception.
 The special variable ``pic_src_path`` can be used to refer to
 the installation path of PIConGPU itself (see `configuring_env_pic_src_path`_ above).
 
+.. _configuring_env_shared_repo:
+
+Publishing Setups to a Shared Repository
+----------------------------------------
+
+The setup generated for a run can be published to a shared git repository
+under ``runs/<uuid>/setup/``.
+Each publish creates a snapshot commit there whose other parent is the
+previous tip of the branch; no history of the setup itself is imported.
+Publishing is opt-in and configured through ``rc_params``
+(and hence also through ``.picongpurc.toml``):
+
+.. literalinclude:: ../snippets/configuring_environment/rc_params_shared_repo.toml
+   :language: toml
+
+* ``shared_repo`` is the repository to publish to, given as an absolute path,
+  a URL or an scp-like remote such as ``git@host:repo``.
+  A filesystem path is normalised to a ``file://`` URL so that git can fetch
+  only metadata and not the blobs of other runs.
+* ``shared_repo_cache`` is the local sparse clone used for publishing.
+  It defaults to ``$XDG_CACHE_HOME/picongpu/shared-repo/<hash>``
+  (``~/.cache/picongpu/shared-repo/<hash>`` if ``XDG_CACHE_HOME`` is unset).
+  The cache is verified to point at ``shared_repo`` and must not contain
+  local changes.
+* ``shared_repo_required`` controls the error policy: by default (``false``)
+  a publishing failure is logged as a warning and the simulation still runs;
+  with ``true`` the failure aborts the run.
+* ``shared_repo_branch`` is the branch to publish to (``main`` by default).
+
+The shared repository must fulfil a few prerequisites:
+it needs to be a bare repository (or have
+``receive.denyCurrentBranch=updateInstead`` set),
+it needs ``uploadpack.allowFilter=true`` for the partial (blob-less) clone,
+it needs one initial commit on the published branch,
+and ``git`` must be available on ``PATH``.
+The publishing code needs at least git 2.25 for cone sparse-checkout and
+``git add --sparse``.
+Only the current run's setup is uploaded;
+the cache downloads commit and tree metadata but not the blobs of other runs.
+
+Embedding credentials directly in ``shared_repo`` is discouraged; use a git
+credential helper instead. The copy of the runtime configuration recorded in
+the setup (``metadata/rc_params.json``) has the userinfo stripped from
+``shared_repo``, but the live configuration still needs the real URL.
+
 Setting Up a System Without a Preset
 ------------------------------------
 

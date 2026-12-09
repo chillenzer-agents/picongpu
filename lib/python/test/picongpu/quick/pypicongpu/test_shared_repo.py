@@ -144,6 +144,9 @@ def test_concurrent_writer_and_rejected_push_are_retried(tmp_path):
     assert marker.exists()
     for revision in ("main:runs/first/setup/a.txt", "main:runs/second/setup/b.txt", "main:runs/foreign/setup/f.txt"):
         assert _git("cat-file", "-e", revision, cwd=shared) == ""
+    # the cache must be left clean at the newly published tip after the retry
+    assert _git("status", "--porcelain", cwd=cache) == ""
+    assert _git("rev-parse", "HEAD", cwd=cache) == _git("rev-parse", "main", cwd=shared)
 
 
 def test_push_setup_empty_setup_returns_false(tmp_path, caplog):

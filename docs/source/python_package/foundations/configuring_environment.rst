@@ -396,13 +396,8 @@ previous tip of the branch; no history of the setup itself is imported.
 Publishing is opt-in and configured through ``rc_params``
 (and hence also through ``.picongpurc.toml``):
 
-.. code-block:: toml
-
-   shared_repo = "/path/to/shared.git"
-   # optional:
-   shared_repo_cache = "/path/to/cache"
-   shared_repo_required = true
-   shared_repo_branch = "main"
+.. literalinclude:: ../snippets/configuring_environment/rc_params_shared_repo.toml
+   :language: toml
 
 * ``shared_repo`` is the repository to publish to, given as an absolute path,
   a URL or an scp-like remote such as ``git@host:repo``.

@@ -84,7 +84,7 @@ provide a good starting point/inventory of installation routines.
 Sometimes, individual compiler flags, etc. might need changing.
 System-specific examples can be found in other parts of ``etc/picongpu``.
 You can even try to run one of them directly on your new system
-(potentially via :ref:`pic-deps <conquering_new_cluster-configuring-frontend>`).
+(potentially via :ref:`picongpu dependencies <conquering_new_cluster-configuring-frontend>`).
 
 CAUTION: Make sure that which ever process you end up with
 builds the missing dependencies against the system-provided ones,
@@ -147,13 +147,13 @@ A complete contribution adds the following to ``etc/picongpu/<system>/``:
 
 The installer must source ``$PIC_PROFILE`` and guard each install with the
 matching ``*_ROOT`` directory check, because those guards are what
-``pic-deps check`` verifies.
+``picongpu dependencies check`` verifies.
 Open the pull request as described in
 `CONTRIBUTING.md <https://github.com/ComputationalRadiationPhysics/picongpu/blob/dev/CONTRIBUTING.md>`__.
 A profile without a working installer is still useful; note in it which
 dependencies the user has to provide.
 
-To try an installer before upstreaming, point ``pic-deps`` at it with the
+To try an installer before upstreaming, point ``picongpu dependencies`` at it with the
 ``pic_deps_script`` runtime configuration parameter:
 
 .. literalinclude:: ../snippets/conquering_new_cluster/pic_deps_custom_script.toml
@@ -171,8 +171,8 @@ invocation:
    :end-before: END-PIC-DEPS-CUSTOM-SCRIPT
 
 Like a preset installer, the custom script runs against the profile rendered
-from your runtime configuration (``pic-deps`` exports its path as
+from your runtime configuration (``picongpu dependencies`` exports its path as
 ``$PIC_PROFILE``) and owns the same ``*_ROOT`` guards.
-Without a custom script, ``pic-deps`` falls back to the selected preset's
+Without a custom script, ``picongpu dependencies`` falls back to the selected preset's
 installer. Once the script has stabilised, ship it with the preset so that no
 override is needed.

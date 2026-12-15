@@ -2,5 +2,5 @@
 # BEGIN-PIC-DEPS-INSTALL-LOCAL
 # Build PIConGPU's dependencies into rc_params['pic_libs'] for the local
 # (module-less) "bash" preset.
-uvx --from picongpu pic-deps install
+uvx --from picongpu picongpu dependencies install
 # END-PIC-DEPS-INSTALL-LOCAL

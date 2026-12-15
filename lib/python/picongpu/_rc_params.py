@@ -65,7 +65,7 @@ class ProfileParameter(BaseModel):
         (per-system) default.
     description : str
         A human-readable explanation of the parameter's effect, shown to the
-        user by picrc-builder.
+        user by ``picongpu config build``.
     example : str
         An illustrative value, shown alongside the description. Empty if
         there is no useful example.
@@ -166,7 +166,7 @@ PROFILE_PARAMETERS = [
             "BLOSC, ...). The profile derives the individual *_ROOT / CPATH / LD_LIBRARY_PATH entries from it. "
             "On some systems no separate install is needed because the path in the preset profile already "
             "points to a shared, pre-installed read-only library directory (e.g. rosi-hzdr). Otherwise the "
-            "dependencies can be built and verified with `pic-deps install` / `pic-deps check` "
+            "dependencies can be built and verified with `picongpu dependencies install` / `picongpu dependencies check` "
             "(see lib/python/picongpu/pic_deps.py)."
         ),
         example="$HOME/pic-libs",
@@ -176,7 +176,7 @@ PROFILE_PARAMETERS = [
         export_name=None,
         is_required=False,
         description=(
-            "Path to a user-supplied dependency installer script for `pic-deps`, used instead of the selected "
+            "Path to a user-supplied dependency installer script for `picongpu dependencies`, used instead of the selected "
             "preset's own dependencies_autoinstall*.sh. It is run against the rendered profile, so it must "
             "source `PIC_PROFILE` and guard each install with the matching `*_ROOT` directory checks like the "
             "shipped scripts. A relative path is resolved against the current working directory."
@@ -282,7 +282,7 @@ def preset_default_prefill(preset, rc_key: str) -> str | None:
 
     Some presets pin a required parameter to a concrete, site-provided location
     that the user normally just accepts (e.g. the ``pic_libs`` directory
-    installed on ``rosi-hzdr``). For those, picrc-builder pre-fills the prompt so
+    installed on ``rosi-hzdr``). For those, ``picongpu config build`` pre-fills the prompt so
     the user can press enter. Returns ``None`` for every other preset/parameter
     (or when the preset does not declare a usable literal value).
     """

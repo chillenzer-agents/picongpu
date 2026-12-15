@@ -19,6 +19,7 @@ from pydantic import (
     ConfigDict,
     PrivateAttr,
     ValidationError,
+    computed_field,
     field_validator,
     model_serializer,
     model_validator,
@@ -29,7 +30,6 @@ from picongpu.pypicongpu.output.timestepspec import TimeStepSpec
 from picongpu.pypicongpu.particle_functor.filtered_species import FilteredSpecies
 from picongpu.pypicongpu.particle_functor.particle_functor import ParticleFunctor
 from picongpu.pypicongpu.species.species import Species
-from picongpu.pypicongpu.util import unique
 
 NATIVE_FIELDS = ["E", "B", "J"]
 
@@ -106,18 +106,67 @@ def to_string(timestepspec: TimeStepSpec):
     )
 
 
+class BuiltinFieldSolver(BaseModel):
+    """One built-in particle-to-grid operation.
+
+    ``needs_extra_slot`` marks operations that compute through an intermediate
+    ``FieldTmp`` (combined attributes such as ``AverageAttribute``,
+    ``RelativisticDensity`` or ``ScreeningInvSquared``).
+    """
+
+    type: str
+    needs_extra_slot: bool = False
+
+
+class DerivedFieldSolver(BaseModel):
+    """One compile-time particle-to-grid operation for one species and filter.
+
+    `attribute_type`, `filter_type` and `species` are consumed by the
+    `fileOutput.param.mustache` template. `needs_extra_slot` carries the
+    ``FieldTmp`` slot requirement to ``memory.param.mustache``.
+    """
+
+    species: str
+    attribute_type: str
+    needs_extra_slot: bool = False
+    filtername: str | None = None
+
+    @computed_field
+    @property
+    def filter_type(self) -> str:
+        return f"picongpu::particles::filter::{self.filtername or 'All'}"
+
+
 class FieldDump(BaseModel):
     name: str
+    species: str | None = None
     functor: ParticleFunctor | None = None
+    builtin_solver: BuiltinFieldSolver | None = None
     filtername: None | str
-    species_name: str | None = None
-    """Compile-time name of the source species this derived field is defined for.
 
-    For native field dumps (E/B/J) this is ``None`` and no species-eligibility
-    narrowing is generated. For derived fields it carries the species name so
-    that the ``SpeciesEligibleForSolver`` trait can be specialised on the
-    species' compile-time name, restricting the derived field to only the
-    species(es) it is actually used for."""
+    @model_validator(mode="after")
+    def _validate_solver_kind(self):
+        if self.functor is not None and self.builtin_solver is not None:
+            raise ValueError("a field dump cannot use both a custom functor and a built-in solver")
+        if (self.functor is not None or self.builtin_solver is not None) and self.species is None:
+            raise ValueError("a derived field dump requires a species")
+        return self
+
+    def get_solver(self) -> DerivedFieldSolver | None:
+        if self.functor is None and self.builtin_solver is None:
+            return None
+        attribute_type = (
+            f"deriveField::derivedAttributes::{self.functor.typename}"
+            if self.functor is not None
+            else self.builtin_solver.type
+        )
+        needs_extra_slot = self.builtin_solver.needs_extra_slot if self.functor is None else False
+        return DerivedFieldSolver(
+            species=self.species,
+            attribute_type=attribute_type,
+            needs_extra_slot=needs_extra_slot,
+            filtername=self.filtername,
+        )
 
     def get_rendering_context(self) -> dict:
         return self.model_dump(mode="json")
@@ -176,17 +225,37 @@ class OpenPMDPlugin(BaseModel):
             tomli_w.dump(content, file)
         return content
 
+    @model_validator(mode="after")
+    def _validate_unique_field_names(self):
+        """Reject two field dumps with the same name in the same output period.
+
+        PIConGPU keys openPMD meshes by name; emitting the same name twice for
+        one period silently overwrites (or fails to create) the mesh. The same
+        name in a different period is legitimate.
+        """
+        seen: set[tuple[str, str]] = set()
+        for period, source in self.sources:
+            if not isinstance(source, FieldDump):
+                continue
+            key = (to_string(period), source.name)
+            if key in seen:
+                raise ValueError(f"duplicate field dump name {source.name!r} for output period {key[0]!r}")
+            seen.add(key)
+        return self
+
     @model_serializer(mode="plain")
     def _get_serialized(self) -> dict[str, Any] | None:
         content = self._generate_config_file()
         return {
             "type_openPMD": True,
             "config_filename": str(self.config_filename(content, context="runtime")),
-            "derived_fields": unique(
-                source[1].model_dump(mode="json")
-                for source in self.sources
-                if isinstance(source[1], FieldDump) and source[1].functor is not None
-            ),
+            "sources": [
+                {
+                    "period": to_string(period),
+                    "source": source.get_rendering_context(),
+                }
+                for period, source in self.sources
+            ],
         }
 
     model_config = ConfigDict(arbitrary_types_allowed=True)

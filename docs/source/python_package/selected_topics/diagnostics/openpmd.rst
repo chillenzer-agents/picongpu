@@ -44,6 +44,100 @@ The imports used on this page:
    :start-at: @particle_functor.ParticleFunctor(name="kineticEnergy")
    :end-before: for config in sorted
 
+Built-in derived fields
+-----------------------
+
+A :class:`~picongpu.picmi.diagnostics.DerivedFieldDump` always compiles a
+Python :class:`~picongpu.picmi.particle_functor.ParticleFunctor` into the
+binary. For the most common deposition operations PIConGPU ships a native
+C++ implementation, which is used by
+:class:`~picongpu.picmi.diagnostics.NativeDerivedFieldDump` without any
+Python functor:
+
+.. literalinclude:: ../../snippets/selected_topics/derived_fields.py
+   :language: python
+   :start-at: density = NativeDerivedFieldDump(
+   :end-before: larmor_power = LarmorPower(
+
+:class:`~picongpu.picmi.diagnostics.NativeDerivedFieldDump` takes a
+``field`` from the built-in set:
+
+* scalar fields:
+  ``"Density"``, ``"BoundElectronDensity"``, ``"ChargeDensity"``,
+  ``"Counter"``, ``"Energy"``, ``"EnergyDensity"``, ``"LarmorPower"``
+  and ``"MacroCounter"``;
+* combined fields:
+  ``"RelativisticDensity"`` and ``"ScreeningInvSquared"``;
+* directional fields:
+  ``"MidCurrentDensityComponent"``, ``"Momentum"``, ``"MomentumDensity"``
+  and ``"WeightedVelocity"`` -- these deposit one vector component and
+  therefore require an explicit ``direction`` (``"x"``, ``"y"`` or ``"z"``).
+
+A different ``direction`` or ``field`` produces a separate grid field;
+the direction is part of the stored field name
+(e.g. ``electrons_all_weightedVelocity/x``).
+For a directional field, omitting ``direction``
+(or passing one to a non-directional field) is a validation error.
+
+Use :class:`~picongpu.picmi.diagnostics.AverageDerivedFieldDump`
+to store the cell-wise *average* of a built-in field instead of its sum.
+The value is the weighting-weighted mean ``sum(w * field) / sum(w)``,
+i.e. the total deposited value divided by the ``Density`` deposit
+(the C++ ``AverageAttribute`` operation).
+This is physically meaningful for per-particle quantities such as
+``"WeightedVelocity"``, ``"Momentum"``, ``"Energy"``, ``"EnergyDensity"``,
+``"ChargeDensity"`` or ``"BoundElectronDensity"``.
+Only ``"Density"`` and ``"Counter"`` are degenerate: their average is a
+constant independent of the particle state, and PIConGPU emits a warning
+for those two fields.
+
+Both classes accept the same ``species``
+(a :class:`~picongpu.picmi.species.Species` or a
+:class:`~picongpu.picmi.particle_functor.FilteredSpecies`) and ``period``
+as :class:`~picongpu.picmi.diagnostics.DerivedFieldDump`,
+and support the built-in set only -- arbitrary expressions still go through
+:class:`~picongpu.picmi.diagnostics.DerivedFieldDump`.
+
+Class-based predefined fields
+-----------------------------
+
+For the most common scalar predefined fields, PIConGPU also exposes one
+dedicated class per field:
+:class:`~picongpu.picmi.diagnostics.Counter`,
+:class:`~picongpu.picmi.diagnostics.MacroCounter`,
+:class:`~picongpu.picmi.diagnostics.Density`,
+:class:`~picongpu.picmi.diagnostics.Energy`,
+:class:`~picongpu.picmi.diagnostics.EnergyDensity`,
+:class:`~picongpu.picmi.diagnostics.LarmorPower` and
+:class:`~picongpu.picmi.diagnostics.BoundElectronDensity`.
+They take the same ``species`` (plain or filtered), ``period`` and
+``options`` arguments as :class:`~picongpu.picmi.diagnostics.DerivedFieldDump`,
+but fix the ``field`` internally:
+
+.. literalinclude:: ../../snippets/selected_topics/derived_fields.py
+   :language: python
+   :start-at: larmor_power = LarmorPower(
+   :end-before: sim = picmi.Simulation(
+
+These classes are thin frontends for the same native C++ attributes used by
+:class:`~picongpu.picmi.diagnostics.NativeDerivedFieldDump`, so the generated
+field names and openPMD suffixes are identical.
+They also register the stored species attributes their C++ implementation
+reads, for example ``momentumPrev1`` for ``LarmorPower`` and
+``boundElectrons`` for ``BoundElectronDensity``;
+the latter therefore requires an ionisation-capable ion species (e.g. with an
+ADK interaction).
+For directional or combined fields, or for the generic ``field`` argument,
+keep using :class:`~picongpu.picmi.diagnostics.NativeDerivedFieldDump` and
+:class:`~picongpu.picmi.diagnostics.AverageDerivedFieldDump`.
+
+.. note::
+
+   Above, ``electrons`` is a plain species, but a
+   :class:`~picongpu.picmi.particle_functor.FilteredSpecies` restricts the
+   deposition to the selected particles, exactly as for
+   :class:`~picongpu.picmi.diagnostics.DerivedFieldDump`.
+
 Output files
 ------------
 

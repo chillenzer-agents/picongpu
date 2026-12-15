@@ -27,7 +27,13 @@ def load_diagnostic_result(diagnostic, result_path):
         return read_particles(path).loc(axis=0)[*name.split("_", maxsplit=1)]
     if isinstance(diagnostic, Binning):
         return read_fields(path, ["Binning"])["Binning"]
-    return read_fields(path, [diagnostic.fieldname])[diagnostic.fieldname]
+    fieldname = diagnostic.fieldname
+    if "/" in fieldname:
+        # Directional derived fields are named ``.../x`` in the parameter file;
+        # the openPMD writer stores the direction as a named record component.
+        mesh_name, component = fieldname.split("/", maxsplit=1)
+        return read_fields(path, [mesh_name], component=component)[mesh_name]
+    return read_fields(path, [fieldname])[fieldname]
 
 
 def _normalize_range_spec_entry(data):
@@ -47,10 +53,13 @@ def apply_range(particles, range):
     return particles.loc(axis=0)[mask]
 
 
-def read_fields(series_name, names=("E", "B")):
+def read_fields(series_name, names=("E", "B"), component=None):
     series = opmd.Series(str(series_name), opmd.Access.read_only)
     tmp = {}
     for name in names:
+        if component is not None:
+            tmp[name] = series.iterations[0].meshes[name][component].load_chunk()
+            continue
         try:
             tmp[name] = [series.iterations[0].meshes[name][c].load_chunk() for c in "xyz"]
         except ErrorWrongAPIUsage:

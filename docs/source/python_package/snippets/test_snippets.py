@@ -311,6 +311,42 @@ EXPECTED_FILES = {
             'chunks = "auto"',
         ],
     },
+    "selected_topics/derived_fields.py": {
+        "no_run": True,
+        "files": [
+            "derived_fields_setup/include/picongpu/param/fileOutput.param",
+            "derived_fields_setup/include/picongpu/param/speciesDefinition.param",
+            "derived_fields_setup/include/picongpu/param/memory.param",
+        ],
+        "file_contains": [
+            ("derived_fields_setup/include/picongpu/param/fileOutput.param", "deriveField::derivedAttributes::Density"),
+            (
+                "derived_fields_setup/include/picongpu/param/fileOutput.param",
+                "deriveField::derivedAttributes::WeightedVelocity<0>",
+            ),
+            ("derived_fields_setup/include/picongpu/param/fileOutput.param", "AverageAttribute"),
+            (
+                "derived_fields_setup/include/picongpu/param/fileOutput.param",
+                "deriveField::combinedAttributes::RelativisticDensity",
+            ),
+            (
+                "derived_fields_setup/include/picongpu/param/fileOutput.param",
+                "deriveField::derivedAttributes::LarmorPower",
+            ),
+            (
+                "derived_fields_setup/include/picongpu/param/fileOutput.param",
+                "deriveField::derivedAttributes::MacroCounter",
+            ),
+            (
+                "derived_fields_setup/include/picongpu/param/speciesDefinition.param",
+                "momentumPrev1",
+            ),
+            (
+                "derived_fields_setup/include/picongpu/param/memory.param",
+                "constexpr uint32_t fieldTmpNumSlots = 2;",
+            ),
+        ],
+    },
     "selected_topics/binning.py": {
         "no_run": True,
         "files": [

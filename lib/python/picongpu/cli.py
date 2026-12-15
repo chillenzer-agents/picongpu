@@ -23,7 +23,7 @@ through one name (both as a console script and via ``python -m picongpu``):
 - ``picongpu shell [--from <...>] run <command>``
                               run ``<command>`` inside that shell environment
 - ``picongpu upload-output <run_dir>``
-                              publish a completed run's output to the shared repository
+                              publish a completed run directory to the shared repository
 
 The subcommand implementations live in ``picrc_builder``, ``pic_deps`` and
 ``pypicongpu.upload_output``; this module only routes to them.
@@ -43,7 +43,8 @@ from picongpu.pic_deps import main as deps_main
 from picongpu.picrc_builder import main as rc_build
 from picongpu.pypicongpu.runner import generate_bare_profile
 from picongpu.pypicongpu.shared_repo import SharedRepoError
-from picongpu.pypicongpu.upload_output import upload_output
+from picongpu.pypicongpu.upload_output import UploadPolicyError, upload_output
+from picongpu.pypicongpu.upload_policy import parse_size, validate_exclude_pattern
 
 __all__ = ["main"]
 
@@ -58,7 +59,7 @@ _DESC = (
     "  shell [--from PATH]      interactive shell with the generated/sourced profile\n"
     "  shell [--from PATH] run <command>\n"
     "                           run <command> inside the corresponding shell environment\n"
-    "  upload-output RUN_DIR    publish a completed run's simulation output to the shared repository\n"
+    "  upload-output RUN_DIR    publish a completed run directory to the shared repository\n"
 )
 
 PROFILE_NAME = "picongpu.profile"
@@ -134,6 +135,27 @@ def _print_rc(rcp) -> int:
     return 0
 
 
+def _cli_size(value):
+    try:
+        return parse_size(value)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(str(error)) from None
+
+
+def _cli_positive_int(value):
+    text = value.strip()
+    if not text.isdigit() or int(text) <= 0:
+        raise argparse.ArgumentTypeError(f"expected a positive integer, got {value!r}")
+    return int(text)
+
+
+def _cli_exclude(value):
+    try:
+        return validate_exclude_pattern(value)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(str(error)) from None
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(
         prog="picongpu",
@@ -181,9 +203,7 @@ def main(argv=None) -> int:
     )
     shell_run.add_argument("run_command", nargs=argparse.REMAINDER)
 
-    upload_parser = sub.add_parser(
-        "upload-output", help="publish a completed run's simulation output to the shared repository"
-    )
+    upload_parser = sub.add_parser("upload-output", help="publish a completed run directory to the shared repository")
     upload_parser.add_argument(
         "run_dir",
         type=Path,
@@ -204,6 +224,45 @@ def main(argv=None) -> int:
         dest="cache_dir",
         default=None,
         help="override the configured shared_repo_cache directory",
+    )
+    upload_parser.add_argument(
+        "--max-total-size",
+        type=_cli_size,
+        default=None,
+        metavar="SIZE",
+        help="maximum total payload size (bytes, e.g. 500MB, 4GiB, 10G; default: 10 GB)",
+    )
+    upload_parser.add_argument(
+        "--max-file-size",
+        type=_cli_size,
+        default=None,
+        metavar="SIZE",
+        help="maximum per-file payload size (bytes, e.g. 500MB, 4GiB, 3G; default: 3 GB)",
+    )
+    upload_parser.add_argument(
+        "--max-files",
+        type=_cli_positive_int,
+        default=None,
+        metavar="N",
+        help="maximum number of uploaded entries (default: 20000)",
+    )
+    upload_parser.add_argument(
+        "--exclude",
+        action="append",
+        type=_cli_exclude,
+        default=None,
+        metavar="PATTERN",
+        help="exclude payload paths matching this fnmatch pattern (repeatable; replaces configured excludes)",
+    )
+    upload_parser.add_argument(
+        "--skip-oversized",
+        action="store_true",
+        help="skip files that exceed --max-file-size and record them in the upload manifest",
+    )
+    upload_parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="print the payload inventory and policy result without accessing the shared repository",
     )
 
     args = parser.parse_args(argv)
@@ -234,10 +293,21 @@ def main(argv=None) -> int:
                 repository=args.repository,
                 branch=args.branch,
                 cache_dir=args.cache_dir,
+                max_total_size=args.max_total_size,
+                max_file_size=args.max_file_size,
+                max_files=args.max_files,
+                exclude=args.exclude,
+                skip_oversized=args.skip_oversized,
+                dry_run=args.dry_run,
             )
+        except UploadPolicyError as error:
+            print(f"error: {error}", file=sys.stderr)
+            return 3
         except (SharedRepoError, OSError) as error:
             print(f"error: {error}", file=sys.stderr)
             return 1
+        if args.dry_run:
+            return 0
         if published:
             print(f"Published simulation output of {args.run_dir}.")
         else:

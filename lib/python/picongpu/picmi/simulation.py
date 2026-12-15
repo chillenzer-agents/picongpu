@@ -794,6 +794,11 @@ class Simulation(picmistandard.PICMI_Simulation):
         runner.generate(**flags)
         repository = rc_params.get("shared_repo")
         if repository:
+            annex_options = {}
+            if rc_params.get("shared_repo_annex_remote") is not None:
+                annex_options["annex_remote"] = rc_params.get("shared_repo_annex_remote")
+            if rc_params.get("shared_repo_annex_jobs") is not None:
+                annex_options["annex_jobs"] = rc_params.get("shared_repo_annex_jobs")
             shared_repo.push_setup(
                 runner.setup_dir,
                 runner.run_uuid,
@@ -803,6 +808,7 @@ class Simulation(picmistandard.PICMI_Simulation):
                 required=rc_params.get("shared_repo_required", False),
                 author=rc_params.get("author"),
                 email=rc_params.get("email"),
+                **annex_options,
             )
         runner.run()
 

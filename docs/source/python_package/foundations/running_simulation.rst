@@ -254,14 +254,32 @@ Uploading the Simulation Output
 -------------------------------
 
 After the simulation has completed,
-``picongpu upload-output <run_dir>`` publishes the resolved output directory
-to the shared repository under ``runs/<run_uuid>/output/``
+``picongpu upload-output <run_dir>`` publishes the complete organised run
+directory to the shared repository under ``runs/<run_uuid>/output/``
 (see :ref:`Publishing Simulation Outputs <configuring_env_upload_output>`
-for ``shared_repo`` / ``shared_repo_branch`` configuration.
-It reads the run UUID from ``input/metadata/pypicongpu_runner.json`` and
-resolves the output via ``simOutput`` or ``link_results.sh``.
-The upload is text-only, has no watch mode or scheduler polling,
-and is idempotent for identical content:
+for ``shared_repo`` / ``shared_repo_branch`` configuration).
+It reads the run UUID from ``input/metadata/pypicongpu_runner.json``.
+The payload is everything under the run directory, including ``input/``,
+``tbg/``, ``submission_information.txt``, ``link_results.sh``,
+``.cwl_cache/`` and hidden entries; ``.cwl_cache`` is included by default and
+can be dropped with ``--exclude .cwl_cache``.
+Symbolic links are dereferenced and their target content is uploaded at the
+link's path (escaping links are included; only dangling links, cycles,
+unreadable entries and special files are rejected).
+
+The output size policy defaults to a total payload of 10 GB, 3 GB per file and
+20,000 entries, warns at 80% of a limit and never prompts. Exceeding a limit
+rejects the upload with exit code 3 before any repository/cache access; use
+``--max-total-size``, ``--max-file-size``, ``--max-files`` or repeatable
+``--exclude`` patterns to tune it, ``--skip-oversized`` to skip only per-file
+violations (recorded in the upload manifest), and ``--dry-run`` to inspect the
+inventory first (exit code 0 for an accepted dry run, 3 if it would be
+rejected). Excludes and skipped files are recorded in
+``.picongpu-upload-manifest.json`` at the output root.
+Text payloads use the plain git publisher; binary payloads require an
+annex-enabled target dataset and git-annex (see the configuration section for
+prerequisites). The upload has no watch mode or scheduler polling, and is
+idempotent for identical content:
 
 .. literalinclude:: ../snippets/running_simulation/picongpu_upload_output.sh
    :language: bash

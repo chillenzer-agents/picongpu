@@ -448,3 +448,59 @@ def test_push_directory_rejects_unsafe_target(tmp_path):
     for target in ("", ".", "..", "../escape", "a/b", "a b"):
         with pytest.raises(shared_repo.SharedRepoError, match="safe path component"):
             shared_repo.push_directory(tmp_path, "uuid", tmp_path / "repository", target=target)
+
+
+def test_push_setup_dereferences_symlinks_in_plain_path(tmp_path):
+    shared, _ = _make_repository(tmp_path)
+    setup = tmp_path / "setup"
+    setup.mkdir()
+    outside = tmp_path / "outside.txt"
+    outside.write_text("linked setup content\n")
+    (setup / "linked.txt").symlink_to(outside)
+    cache = tmp_path / "cache"
+
+    assert shared_repo.push_setup(setup, "sym", shared, cache_dir=cache, author="A", email="a@b", required=True)
+
+    assert _git("ls-tree", "main", "runs/sym/setup/linked.txt", cwd=shared).startswith("100644 blob ")
+    assert _git("show", "main:runs/sym/setup/linked.txt", cwd=shared) == "linked setup content"
+
+
+def test_push_setup_refuses_binary_without_annex_and_rejects_secrets(tmp_path):
+    shared, _ = _make_repository(tmp_path)
+    setup = tmp_path / "setup"
+    setup.mkdir()
+    (setup / "binary.dat").write_bytes(b"\x00binary")
+    cache = tmp_path / "cache"
+    before = _git("rev-parse", "main", cwd=shared)
+
+    with pytest.raises(shared_repo.SharedRepoError, match="binary content"):
+        shared_repo.push_setup(setup, "bin", shared, cache_dir=cache, author="A", email="a@b", required=True)
+    assert _git("rev-parse", "main", cwd=shared) == before
+
+    secret = tmp_path / "secret"
+    secret.mkdir()
+    (secret / "s3.env").write_text("AWS_SECRET_ACCESS_KEY=x\n")
+    secret_cache = tmp_path / "secret-cache"
+    with pytest.raises(shared_repo.SharedRepoError, match="secret"):
+        shared_repo.push_setup(secret, "secret", shared, cache_dir=secret_cache, author="A", email="a@b", required=True)
+    assert not secret_cache.exists()
+
+
+def test_copy_annex_content_uses_jobs_option(tmp_path, monkeypatch):
+    calls = []
+
+    def fake_annex(*args, **kwargs):
+        calls.append((args, kwargs))
+        import subprocess as _subprocess
+
+        return _subprocess.CompletedProcess(["git", "annex", *args], 0, stdout="", stderr="")
+
+    monkeypatch.setattr(shared_repo, "_annex", fake_annex)
+    shared_repo._copy_annex_content(tmp_path, "runs/u/output", "s3", 3, {"GIT_INDEX_FILE": str(tmp_path / "idx")})
+    args, kwargs = calls[0]
+    assert args == ("copy", "--to", "s3", "-J", "3", "--", "runs/u/output")
+    assert kwargs["env"] == {"GIT_INDEX_FILE": str(tmp_path / "idx")}
+
+    calls.clear()
+    shared_repo._copy_annex_content(tmp_path, "runs/u/output", "s3", None, None)
+    assert calls[0][0] == ("copy", "--to", "s3", "--", "runs/u/output")

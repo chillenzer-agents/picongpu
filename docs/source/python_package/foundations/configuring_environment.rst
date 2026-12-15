@@ -488,6 +488,14 @@ Publishing is opt-in and configured through ``rc_params``
   a publishing failure is logged as a warning and the simulation still runs;
   with ``true`` the failure aborts the run.
 * ``shared_repo_branch`` is the branch to publish to (``main`` by default).
+* ``shared_repo_annex_remote`` is the git-annex special remote to use for
+  binary content (default ``s3``).
+* ``shared_repo_annex_jobs`` optionally sets the number of parallel jobs
+  (``git annex copy -J N``) for annex content uploads.
+* ``shared_repo_output_max_total_size``, ``shared_repo_output_max_file_size``,
+  ``shared_repo_output_max_files`` and ``shared_repo_output_exclude`` configure
+  the output-upload size policy and excludes (see below); CLI flags override
+  them for one invocation.
 
 The shared repository must fulfil a few prerequisites:
 it needs to be a bare repository (or have
@@ -497,6 +505,23 @@ it needs one initial commit on the published branch,
 and ``git`` must be available on ``PATH``.
 The publishing code needs at least git 2.25 for cone sparse-checkout and
 ``git add --sparse``.
+
+Text-only payloads are published through plain git (the two-parent snapshot
+graft). Binary content is never committed as a plain git blob: it requires an
+annex-enabled target dataset (a ``git-annex`` branch), ``git-annex`` on
+``PATH``, the configured special remote (``shared_repo_annex_remote``, default
+``s3``) recorded in ``git-annex:remote.log``, and—for S3 remotes—S3
+credentials in the process environment (for example by sourcing ``s3.env``;
+``AWS_*`` variables are passed through to git-annex). ``s3.env`` is never read,
+committed or logged, and a secret guard rejects payload entries named
+``s3.env`` or ``.git`` on both paths. The annex path stages the selected tree
+at its final path, lets ``git annex add`` apply the dataset's own
+``annex.largefiles`` rules, copies annex content to the special remote before
+pushing any git ref, verifies the remote non-interactively with
+``git annex verifyremote <remote>`` (handling its ``--safe <N>`` flow and
+older git-annex versions), and creates a single-parent commit on the target
+branch. Missing prerequisites or binary content on a non-annex target are
+refused without falling back to plain git.
 Only the current run's setup is uploaded;
 the cache downloads commit and tree metadata but not the blobs of other runs.
 
@@ -523,18 +548,58 @@ watch mode; run it after the simulation has finished:
 
 * The run UUID is read from the organised run directory's metadata
   (``<run_dir>/input/metadata/pypicongpu_runner.json``).
-* The output directory is resolved from the run directory: if
-  ``<run_dir>/simOutput`` exists it is used directly; otherwise the generated
-  ``<run_dir>/link_results.sh`` is executed with a temporary target and the
-  resulting symlink is resolved. The resolved directory must exist and be a
-  directory (a cleaned-up target is an error).
+* The payload is the complete organised run directory, uploaded under
+  ``runs/<run_uuid>/output/``: ``input/``, ``tbg/``,
+  ``submission_information.txt``, ``link_results.sh``, ``.cwl_cache/`` and any
+  other (including hidden) entries. ``.cwl_cache`` is included by default and
+  can be excluded with ``--exclude .cwl_cache``. ``simOutput``/``link_results.sh``
+  are no longer resolved to a separate payload root; they are uploaded as part
+  of the run directory.
+* Symbolic links (internal and escaping) are dereferenced: their target content
+  is uploaded as a regular entry at the link's path, and directory links are
+  recursed. Dangling links, symlink cycles, unreadable entries and special
+  files (FIFO/socket/device) are rejected with a clear error. Hardlinks and
+  sparse files count their logical ``st_size`` per included path.
+* Excludes are repeatable ``--exclude PATTERN`` flags or the
+  ``shared_repo_output_exclude`` list (fnmatch, case-sensitive, ``*`` crosses
+  ``/``, matching directories are pruned; leading ``/`` and ``..`` are
+  rejected; the CLI list replaces the configured list). No ``--include`` is
+  provided.
+* The size policy defaults are 10 GB total, 3 GB per file and 20,000 entries
+  (``--max-total-size``, ``--max-file-size``, ``--max-files`` accept bytes,
+  decimal units such as ``500MB``, binary units such as ``4GiB`` and single
+  letters K/M/G/T; config keys are
+  ``shared_repo_output_max_total_size``, ``shared_repo_output_max_file_size``
+  and ``shared_repo_output_max_files``; precedence is CLI > rc_params >
+  defaults). A warning is logged at 80% of a limit; there are no prompts.
+  All size-policy violations are collected and reported with the largest
+  offenders and tuning hints.
+* ``--skip-oversized`` (CLI-only) skips only per-file violations and keeps the
+  total and entry-count limits hard, re-checking them including the generated
+  manifest.
+* When the effective exclude list is non-empty or files are skipped, a
+  deterministic ``.picongpu-upload-manifest.json`` is written at the output
+  root containing the effective exclude patterns, excluded relative paths and
+  skipped ``{path, size_bytes, limit_bytes, reason}`` entries; it counts
+  toward the limits, and a payload entry with the same name is a collision
+  error. No manifest is written when there are no excludes and no skips.
+* ``--dry-run`` prints the inventory (selected/excluded/skipped counts and
+  bytes, largest files, extension breakdown) without accessing the shared
+  repository or cache, and exits with 3 if the upload would be rejected.
+* Exit codes are 0 for success/already-published/accepted dry run, 1 for
+  configuration/filesystem/git failures, 2 for argparse/usage errors and 3 for
+  size-policy rejection. Policy rejection happens before any cache path, lock,
+  clone, fetch or repository mutation.
 * ``shared_repo`` and ``shared_repo_branch`` (``main`` by default) come from
-  the runtime configuration, as does the cache location
-  (``shared_repo_cache``); ``--repository``, ``--branch`` and ``--cache``
-  override them for a single invocation. The cache/lock/retry, origin, clean
-  and credential-redaction rules are the same as for setup publishing.
-* Only the files present in the output directory are uploaded (text-only; no
-  annex/DataLad handling). Re-uploading identical content is idempotent and
+  the runtime configuration, as do the cache location
+  (``shared_repo_cache``), the annex remote/jobs settings and the output size
+  policy keys; ``--repository``, ``--branch`` and ``--cache`` override them for
+  a single invocation. The cache/lock/retry, origin, clean and
+  credential-redaction rules are the same as for setup publishing.
+* Text payloads use the plain git publisher; binary payloads use the
+  git-annex route and its prerequisites described above (annex-enabled
+  dataset, ``git-annex`` on ``PATH``, configured special remote, credentials
+  in the environment for S3). Re-uploading identical content is idempotent and
   reports that the output is already published; changed content for the same
   run UUID is refused as a conflict. Errors fail the command with a nonzero
   exit status.

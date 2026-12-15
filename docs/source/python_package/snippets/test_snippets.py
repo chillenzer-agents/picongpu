@@ -104,6 +104,12 @@ TOML_EXPECTED = {
         "shared_repo_cache": "/path/to/cache",
         "shared_repo_required": True,
         "shared_repo_branch": "main",
+        "shared_repo_annex_remote": "s3",
+        "shared_repo_annex_jobs": 4,
+        "shared_repo_output_max_total_size": "10GB",
+        "shared_repo_output_max_file_size": "3GB",
+        "shared_repo_output_max_files": 20000,
+        "shared_repo_output_exclude": [".cwl_cache"],
     },
     "conquering_new_cluster/picongpurc.toml": {
         "profile_template_path": "/path/to/custom.profile",

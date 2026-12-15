@@ -6,38 +6,80 @@ License: GPLv3+
 
 Publish the output of a finished simulation run to the shared repository.
 
-The target is ``runs/<run_uuid>/output/`` on the configured shared-repo
-branch. Only text files are handled; annex/DataLad output is out of scope, and
-there is no scheduler polling or watch mode. Run this after the simulation has
+The target is the complete organised run directory as
+``runs/<run_uuid>/output/`` on the configured shared-repo branch. Text
+payloads use the plain git publisher; binary content requires an
+annex-enabled target dataset and goes through git-annex. There is no
+scheduler polling or watch mode: run this after the simulation has
 completed, once the organised run directory (with ``link_results.sh`` and
 ``input/metadata/pypicongpu_runner.json``) exists.
 """
 
 import json
-import subprocess
-import tempfile
+import logging
+from dataclasses import dataclass
 from pathlib import Path
 
 from picongpu import rc_params
 
 from .shared_repo import SharedRepoError, push_directory
+from .upload_policy import (
+    DEFAULT_MAX_FILES,
+    DEFAULT_MAX_FILE_SIZE,
+    DEFAULT_MAX_TOTAL_SIZE,
+    ExcludePatternError,
+    OutputLimits,
+    PayloadScanError,
+    build_output_plan,
+    format_inventory,
+    format_rejection,
+    parse_size,
+    validate_exclude_pattern,
+)
 
 __all__ = [
+    "UploadOptions",
     "UploadOutputError",
+    "UploadPolicyError",
     "find_run_uuid",
-    "resolve_output_dir",
+    "plan_output_upload",
+    "resolve_upload_options",
     "upload_output",
 ]
 
 
 class UploadOutputError(SharedRepoError):
-    """Raised when the run directory or its simulation output cannot be resolved or published."""
+    """Raised when the run directory or its configuration cannot be used for publication."""
+
+
+class UploadPolicyError(UploadOutputError):
+    """Raised when the upload exceeds the configured output size policy."""
 
 
 _RUNNER_METADATA_CANDIDATES = (
     Path("input") / "metadata" / "pypicongpu_runner.json",
     Path("metadata") / "pypicongpu_runner.json",
 )
+
+_CONFIG_MAX_TOTAL = "shared_repo_output_max_total_size"
+_CONFIG_MAX_FILE = "shared_repo_output_max_file_size"
+_CONFIG_MAX_FILES = "shared_repo_output_max_files"
+_CONFIG_EXCLUDE = "shared_repo_output_exclude"
+_CONFIG_ANNEX_REMOTE = "shared_repo_annex_remote"
+_CONFIG_ANNEX_JOBS = "shared_repo_annex_jobs"
+
+
+@dataclass(frozen=True)
+class UploadOptions:
+    repository: str | None
+    branch: str
+    cache_dir: object
+    limits: OutputLimits
+    exclude: tuple[str, ...]
+    skip_oversized: bool
+    dry_run: bool
+    annex_remote: str
+    annex_jobs: int | None
 
 
 def find_run_uuid(run_dir):
@@ -70,103 +112,217 @@ def find_run_uuid(run_dir):
     raise UploadOutputError(f"could not find run metadata in {run_dir} (looked at: {', '.join(looked_at)})")
 
 
-def _resolved_output_directory(path, description):
-    """Resolve *path* (following symlinks) and require the result to be an existing directory."""
+def _parse_positive_int(value, description):
+    if isinstance(value, bool):
+        raise ValueError(f"{description} must be a positive integer, got {value!r}")
+    if isinstance(value, int):
+        result = value
+    elif isinstance(value, str) and value.strip().isdigit():
+        result = int(value.strip())
+    else:
+        raise ValueError(f"{description} must be a positive integer, got {value!r}")
+    if result <= 0:
+        raise ValueError(f"{description} must be positive, got {value!r}")
+    return result
+
+
+def _limit_from_cli(value, flag, parser):
+    if value is None:
+        return None
     try:
-        resolved = Path(path).resolve(strict=True)
-    except (OSError, RuntimeError) as error:
+        return parser(value)
+    except ValueError as error:
+        raise UploadOutputError(f"invalid value for {flag}: {error}") from None
+
+
+def _config_limit(config, key, parser, default):
+    if key not in config or config.get(key) is None:
+        return default
+    try:
+        return parser(config.get(key))
+    except ValueError as error:
+        raise UploadOutputError(f"invalid configuration value for {key!r}: {error}") from None
+
+
+def _config_annex_remote(config):
+    if _CONFIG_ANNEX_REMOTE not in config or config.get(_CONFIG_ANNEX_REMOTE) is None:
+        return "s3"
+    value = config.get(_CONFIG_ANNEX_REMOTE)
+    if not isinstance(value, str) or not value.strip():
         raise UploadOutputError(
-            f"{description} at {path} does not exist or its target was cleaned up: {error}"
-        ) from None
-    if not resolved.is_dir():
-        raise UploadOutputError(f"{description} at {path} is not a directory (resolved to {resolved})")
-    return resolved
+            f"invalid configuration value for {_CONFIG_ANNEX_REMOTE!r}: expected a non-empty string, got {value!r}"
+        )
+    return value
 
 
-def resolve_output_dir(run_dir):
-    """Resolve the real simulation output directory for an organised run directory.
+def _config_annex_jobs(config):
+    if _CONFIG_ANNEX_JOBS not in config or config.get(_CONFIG_ANNEX_JOBS) is None:
+        return None
+    try:
+        return _parse_positive_int(config.get(_CONFIG_ANNEX_JOBS), _CONFIG_ANNEX_JOBS)
+    except ValueError as error:
+        raise UploadOutputError(f"invalid configuration value for {_CONFIG_ANNEX_JOBS!r}: {error}") from None
 
-    The organised run directory does not contain ``simOutput`` directly in
-    general: its ``link_results.sh`` (generated by the runner) links the actual
-    output location into a requested path. If ``run_dir/simOutput`` itself
-    exists, it is used; otherwise ``link_results.sh`` is executed with a
-    temporary target and the created symlink is resolved. The resolved path
-    must be an existing directory (a cleaned-up or non-directory target is an
-    error).
-    """
-    run_dir = Path(run_dir).expanduser()
-    if not run_dir.is_dir():
-        raise UploadOutputError(f"run directory {run_dir} does not exist or is not a directory")
 
-    direct = run_dir / "simOutput"
-    if direct.exists() or direct.is_symlink():
-        return _resolved_output_directory(direct, f"simulation output {direct}")
-
-    link_script = run_dir / "link_results.sh"
-    if not link_script.is_file():
+def _resolve_excludes(config, exclude):
+    if exclude is not None:
+        try:
+            return tuple(validate_exclude_pattern(pattern) for pattern in exclude)
+        except ExcludePatternError as error:
+            raise UploadOutputError(f"invalid --exclude value: {error}") from None
+    if _CONFIG_EXCLUDE not in config or config.get(_CONFIG_EXCLUDE) is None:
+        return ()
+    value = config.get(_CONFIG_EXCLUDE)
+    if not isinstance(value, (list, tuple)) or any(not isinstance(item, str) for item in value):
         raise UploadOutputError(
-            f"no simulation output found for run directory {run_dir}: "
-            f"neither '{direct.name}' nor '{link_script.name}' exists"
+            f"invalid configuration value for {_CONFIG_EXCLUDE!r}: expected a list of strings, got {value!r}"
+        )
+    try:
+        return tuple(validate_exclude_pattern(pattern) for pattern in value)
+    except ExcludePatternError as error:
+        raise UploadOutputError(f"invalid configuration value for {_CONFIG_EXCLUDE!r}: {error}") from None
+
+
+def resolve_upload_options(
+    config,
+    *,
+    repository=None,
+    branch=None,
+    cache_dir=None,
+    max_total_size=None,
+    max_file_size=None,
+    max_files=None,
+    exclude=None,
+    skip_oversized=False,
+    dry_run=False,
+):
+    """Resolve output-upload options with precedence CLI > rc_params > defaults."""
+    total = _limit_from_cli(max_total_size, "--max-total-size", parse_size)
+    if total is None:
+        total = _config_limit(config, _CONFIG_MAX_TOTAL, parse_size, DEFAULT_MAX_TOTAL_SIZE)
+    file_limit = _limit_from_cli(max_file_size, "--max-file-size", parse_size)
+    if file_limit is None:
+        file_limit = _config_limit(config, _CONFIG_MAX_FILE, parse_size, DEFAULT_MAX_FILE_SIZE)
+    count = _limit_from_cli(max_files, "--max-files", lambda value: _parse_positive_int(value, "max files"))
+    if count is None:
+        count = _config_limit(
+            config, _CONFIG_MAX_FILES, lambda value: _parse_positive_int(value, _CONFIG_MAX_FILES), DEFAULT_MAX_FILES
         )
 
-    with tempfile.TemporaryDirectory(prefix="picongpu-upload-output-") as temporary:
-        target = Path(temporary) / "simOutput"
-        try:
-            result = subprocess.run(
-                ["bash", str(link_script), str(target)],
-                cwd=run_dir,
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-        except OSError as error:
-            raise UploadOutputError(f"could not execute {link_script}: {error}") from None
-        if result.returncode != 0:
-            details = (result.stderr or result.stdout).strip()
-            raise UploadOutputError(f"could not resolve the simulation output via {link_script}: {details}")
-        if not (target.exists() or target.is_symlink()):
-            raise UploadOutputError(f"{link_script} did not link the simulation output to {target}")
-        return _resolved_output_directory(target, f"simulation output referenced by {link_script}")
-
-
-def upload_output(run_dir, repository=None, branch=None, cache_dir=None) -> bool:
-    """Publish the output of the completed run *run_dir* as runs/<run_uuid>/output/.
-
-    Defaults come from the live ``rc_params``: ``shared_repo``,
-    ``shared_repo_branch`` (``"main"`` if unset/empty) and
-    ``shared_repo_cache``, with ``author``/``email`` for the snapshot
-    metadata. Publishing is required here: any configuration or git error
-    raises :class:`UploadOutputError` / ``SharedRepoError``. Returns ``True``
-    iff a new commit was pushed; identical already-published output returns
-    ``False``.
-    """
-    run_dir = Path(run_dir).expanduser()
-    if not run_dir.is_dir():
-        raise UploadOutputError(f"run directory {run_dir} does not exist or is not a directory")
-
-    run_uuid = find_run_uuid(run_dir)
-    output_dir = resolve_output_dir(run_dir)
-
     if repository is None:
-        repository = rc_params.get("shared_repo")
-    if not repository:
+        repository = config.get("shared_repo")
+    if branch is None:
+        branch = config.get("shared_repo_branch") or "main"
+    if cache_dir is None:
+        cache_dir = config.get("shared_repo_cache")
+
+    return UploadOptions(
+        repository=repository,
+        branch=branch,
+        cache_dir=cache_dir,
+        limits=OutputLimits(max_total_size=total, max_file_size=file_limit, max_files=count),
+        exclude=_resolve_excludes(config, exclude),
+        skip_oversized=bool(skip_oversized),
+        dry_run=bool(dry_run),
+        annex_remote=_config_annex_remote(config),
+        annex_jobs=_config_annex_jobs(config),
+    )
+
+
+def _prepare_plan(run_dir, options):
+    run_dir = Path(run_dir).expanduser()
+    run_uuid = find_run_uuid(run_dir)
+    try:
+        plan = build_output_plan(
+            run_dir,
+            options.limits,
+            exclude_patterns=options.exclude,
+            skip_oversized=options.skip_oversized,
+        )
+    except PayloadScanError as error:
+        raise UploadOutputError(str(error)) from None
+    return run_uuid, plan
+
+
+def plan_output_upload(run_dir, *, limits=None, exclude_patterns=(), skip_oversized=False):
+    """Scan *run_dir* and return the :class:`OutputPlan` without touching any repository."""
+    try:
+        return build_output_plan(
+            Path(run_dir).expanduser(),
+            limits or OutputLimits(),
+            exclude_patterns=exclude_patterns,
+            skip_oversized=skip_oversized,
+        )
+    except PayloadScanError as error:
+        raise UploadOutputError(str(error)) from None
+
+
+def upload_output(
+    run_dir,
+    repository=None,
+    branch=None,
+    cache_dir=None,
+    *,
+    max_total_size=None,
+    max_file_size=None,
+    max_files=None,
+    exclude=None,
+    skip_oversized=False,
+    dry_run=False,
+) -> bool:
+    """Publish the full organised run directory *run_dir* as runs/<run_uuid>/output/.
+
+    The payload is everything under *run_dir* (excluding patterns from
+    ``--exclude`` / ``shared_repo_output_exclude``), with symlinks
+    dereferenced to regular content. The size policy rejects oversized
+    payloads with :class:`UploadPolicyError` before any repository access.
+    ``dry_run`` prints the inventory and returns True when the upload would be
+    accepted (raising :class:`UploadPolicyError` if it would be rejected).
+    Otherwise returns True iff a new commit was pushed.
+    """
+    options = resolve_upload_options(
+        rc_params,
+        repository=repository,
+        branch=branch,
+        cache_dir=cache_dir,
+        max_total_size=max_total_size,
+        max_file_size=max_file_size,
+        max_files=max_files,
+        exclude=exclude,
+        skip_oversized=skip_oversized,
+        dry_run=dry_run,
+    )
+    run_uuid, plan = _prepare_plan(run_dir, options)
+
+    if options.dry_run:
+        print(format_inventory(plan))
+        for warning in plan.warnings:
+            logging.warning("upload size warning: %s", warning)
+        if plan.rejected:
+            raise UploadPolicyError(format_rejection(plan))
+        return True
+
+    if plan.rejected:
+        raise UploadPolicyError(format_rejection(plan))
+    for warning in plan.warnings:
+        logging.warning("upload size warning: %s", warning)
+
+    if not options.repository:
         raise UploadOutputError(
             "no shared repository configured: set `shared_repo` in your .picongpurc.toml or pass --repository"
         )
 
-    if branch is None:
-        branch = rc_params.get("shared_repo_branch") or "main"
-    if cache_dir is None:
-        cache_dir = rc_params.get("shared_repo_cache")
-
     return push_directory(
-        output_dir,
+        plan.root,
         run_uuid,
-        repository,
+        options.repository,
         target="output",
-        cache_dir=cache_dir,
-        branch=branch,
+        cache_dir=options.cache_dir,
+        branch=options.branch,
         author=rc_params.get("author"),
         email=rc_params.get("email"),
         required=True,
+        payload=plan,
+        annex_remote=options.annex_remote,
+        annex_jobs=options.annex_jobs,
     )

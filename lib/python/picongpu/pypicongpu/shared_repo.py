@@ -18,7 +18,7 @@ from pathlib import Path
 
 
 class SharedRepoError(RuntimeError):
-    """Raised when publishing a setup to the shared repository fails."""
+    """Raised when publishing a setup or simulation output to the shared repository fails."""
 
 
 _SCHEME_URL = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://")
@@ -159,33 +159,33 @@ def _ensure_clean(cache):
         raise SharedRepoError(f"cache directory {cache} has local changes; remove them or choose a different cache_dir")
 
 
-def _snapshot_setup(cache, setup, run_uuid, identity, temporary):
-    """Create the setup snapshot commit in the cache's object store; None if the setup is empty."""
+def _snapshot_directory(cache, source_dir, run_uuid, target, identity, temporary):
+    """Create the source snapshot commit in the cache's object store; None if the source is empty."""
     source_env = {
         **identity,
         "GIT_DIR": str(cache / ".git"),
-        "GIT_WORK_TREE": str(setup),
+        "GIT_WORK_TREE": str(source_dir),
         "GIT_INDEX_FILE": str(temporary / "source.index"),
     }
     # --sparse is needed because the cache has sparse-checkout enabled; the
     # destination deliberately uses the real index to avoid fetching other runs' blobs.
-    _checked("read-tree", "--empty", cwd=setup, env=source_env)
-    _checked("add", "--sparse", "-A", "-f", "--", ".", cwd=setup, env=source_env)
-    source_tree = _checked("write-tree", cwd=setup, env=source_env)
+    _checked("read-tree", "--empty", cwd=source_dir, env=source_env)
+    _checked("add", "--sparse", "-A", "-f", "--", ".", cwd=source_dir, env=source_env)
+    source_tree = _checked("write-tree", cwd=source_dir, env=source_env)
     if _checked("cat-file", "-s", source_tree, cwd=cache) == "0":
         return None
-    source = _checked("commit-tree", source_tree, "-m", f"setup of run {run_uuid}", cwd=setup, env=source_env)
+    source = _checked("commit-tree", source_tree, "-m", f"{target} of run {run_uuid}", cwd=source_dir, env=source_env)
     return source, source_tree
 
 
-def _check_existing_run(cache, branch, prefix, run_uuid, source_tree):
+def _check_existing_run(cache, branch, prefix, run_uuid, target, source_tree):
     """Return True if the run is already published identically, False if absent; raise on conflict."""
     existing = _rev_parse(cache, f"origin/{branch}:{prefix}")
     if existing is None:
         return False
     if existing == source_tree:
         return True
-    raise SharedRepoError(f"run {run_uuid} already exists in the shared repository with different content")
+    raise SharedRepoError(f"run {run_uuid} {target} already exists in the shared repository with different content")
 
 
 def _build_graft(cache, branch, prefix, source, identity):
@@ -215,11 +215,11 @@ def _fetch_branch(cache, branch):
         raise _initial_commit_error(branch, fetch.stderr.strip())
 
 
-def _push_with_retry(cache, branch, prefix, source, source_tree, run_uuid, identity, retries):
+def _push_with_retry(cache, branch, prefix, source, source_tree, run_uuid, target, identity, retries):
     published = False
     try:
         for attempt in range(retries + 1):
-            if _check_existing_run(cache, branch, prefix, run_uuid, source_tree):
+            if _check_existing_run(cache, branch, prefix, run_uuid, target, source_tree):
                 return False
             graft = _build_graft(cache, branch, prefix, source, identity)
             push = _git("push", "origin", f"{graft}:refs/heads/{branch}", cwd=cache)
@@ -235,17 +235,17 @@ def _push_with_retry(cache, branch, prefix, source, source_tree, run_uuid, ident
             _git("reset", "--hard", f"origin/{branch}", cwd=cache)
 
 
-def _publish(cache, setup, run_uuid, branch, author, email, retries):
+def _publish(cache, source_dir, run_uuid, target, branch, author, email, retries):
     identity = _identity(author, email)
     temporary = Path(tempfile.mkdtemp(prefix="picongpu-shared-repo-"))
     try:
-        snapshot = _snapshot_setup(cache, setup, run_uuid, identity, temporary)
+        snapshot = _snapshot_directory(cache, source_dir, run_uuid, target, identity, temporary)
         if snapshot is None:
-            logging.warning("setup directory %s is empty; nothing to publish", setup)
+            logging.warning("%s directory %s is empty; nothing to publish", target, source_dir)
             return False
         source, source_tree = snapshot
-        prefix = f"runs/{run_uuid}/setup"
-        return _push_with_retry(cache, branch, prefix, source, source_tree, run_uuid, identity, retries)
+        prefix = f"runs/{run_uuid}/{target}"
+        return _push_with_retry(cache, branch, prefix, source, source_tree, run_uuid, target, identity, retries)
     finally:
         shutil.rmtree(temporary, ignore_errors=True)
 
@@ -287,13 +287,45 @@ def _locked(lock_path):
             fcntl.flock(lock, fcntl.LOCK_UN)
 
 
-def _publish_locked(setup_dir, run_uuid, url, cache_dir, branch, author, email, retries):
-    setup = Path(setup_dir).expanduser().absolute()
+def _publish_locked(source_dir, run_uuid, url, cache_dir, branch, author, email, retries, target="setup"):
+    source = Path(source_dir).expanduser().absolute()
     cache = _cache_path(url, cache_dir)
     cache.parent.mkdir(parents=True, exist_ok=True)
     with _locked(Path(f"{cache}.lock")):
         _prepare_cache(cache, url, branch)
-        return _publish(cache, setup, run_uuid, branch, author, email, retries)
+        return _publish(cache, source, run_uuid, target, branch, author, email, retries)
+
+
+def push_directory(
+    source_dir: Path | str,
+    run_uuid: str,
+    repository: Path | str,
+    *,
+    target: str = "setup",
+    cache_dir: Path | str | None = None,
+    branch: str = "main",
+    author: str | None = None,
+    email: str | None = None,
+    required: bool = False,
+    retries: int = 3,
+) -> bool:
+    """Publish source_dir as runs/<run_uuid>/<target> on <branch>. Returns True iff a new commit was pushed."""
+    if retries < 0:
+        raise SharedRepoError(f"retries must be non-negative, got {retries}")
+    if not _RUN_UUID.fullmatch(run_uuid) or run_uuid in {".", ".."}:
+        raise SharedRepoError(f"run_uuid {run_uuid!r} is not a safe path component")
+    if not _RUN_UUID.fullmatch(target) or target in {".", ".."}:
+        raise SharedRepoError(f"target {target!r} is not a safe path component")
+    required = _is_true(required)
+    try:
+        url = _normalise_repository(repository)
+        return _publish_locked(source_dir, run_uuid, url, cache_dir, branch, author, email, retries, target=target)
+    except (SharedRepoError, OSError) as error:
+        message = redact_credentials(str(error))
+        if required:
+            raise SharedRepoError(message) from None
+        logging.warning("could not publish %s to the shared repository: %s", target, message)
+        return False
 
 
 def push_setup(
@@ -309,17 +341,15 @@ def push_setup(
     retries: int = 3,
 ) -> bool:
     """Publish setup_dir as runs/<run_uuid>/setup on <branch>. Returns True iff a new commit was pushed."""
-    if retries < 0:
-        raise SharedRepoError(f"retries must be non-negative, got {retries}")
-    if not _RUN_UUID.fullmatch(run_uuid) or run_uuid in {".", ".."}:
-        raise SharedRepoError(f"run_uuid {run_uuid!r} is not a safe path component")
-    required = _is_true(required)
-    try:
-        url = _normalise_repository(repository)
-        return _publish_locked(setup_dir, run_uuid, url, cache_dir, branch, author, email, retries)
-    except (SharedRepoError, OSError) as error:
-        message = redact_credentials(str(error))
-        if required:
-            raise SharedRepoError(message) from None
-        logging.warning("could not publish setup to the shared repository: %s", message)
-        return False
+    return push_directory(
+        setup_dir,
+        run_uuid,
+        repository,
+        target="setup",
+        cache_dir=cache_dir,
+        branch=branch,
+        author=author,
+        email=email,
+        required=required,
+        retries=retries,
+    )

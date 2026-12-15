@@ -250,6 +250,24 @@ The output is written to ``simOutput/`` in that directory.
 and creates a symbolic link to its ``simOutput/`` at a path you choose
 (you can also just read the script to find out where your data ended up).
 
+Uploading the Simulation Output
+-------------------------------
+
+After the simulation has completed,
+``picongpu upload-output <run_dir>`` publishes the resolved output directory
+to the shared repository under ``runs/<run_uuid>/output/``
+(see :ref:`Publishing Simulation Outputs <configuring_env_upload_output>`
+for ``shared_repo`` / ``shared_repo_branch`` configuration.
+It reads the run UUID from ``input/metadata/pypicongpu_runner.json`` and
+resolves the output via ``simOutput`` or ``link_results.sh``.
+The upload is text-only, has no watch mode or scheduler polling,
+and is idempotent for identical content:
+
+.. literalinclude:: ../snippets/running_simulation/picongpu_upload_output.sh
+   :language: bash
+   :start-after: BEGIN-PICONGPU-UPLOAD-OUTPUT
+   :end-before: END-PICONGPU-UPLOAD-OUTPUT
+
 Metadata and Provenance
 -----------------------
 

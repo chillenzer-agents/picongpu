@@ -370,3 +370,81 @@ def test_picongpu_run_skips_publishing_without_shared_repo(tmp_path):
 
     assert events == ["generate", "run"]
     push.assert_not_called()
+
+
+def test_push_directory_publishes_output_target(tmp_path):
+    shared, _ = _make_repository(tmp_path)
+    output = _setup_with(tmp_path / "output", "simData.h5", "field data")
+    cache = tmp_path / "cache"
+
+    assert shared_repo.push_directory(
+        output,
+        "abc123",
+        shared,
+        target="output",
+        cache_dir=cache,
+        author="A",
+        email="a@b",
+        required=True,
+    )
+
+    assert _git("show", "main:runs/abc123/output/simData.h5", cwd=shared) == "field data"
+    assert (cache / "runs/abc123/output/simData.h5").read_text() == "field data"
+    assert len(_git("rev-list", "--max-parents=0", "main", cwd=shared).splitlines()) == 2
+    assert "output" in _git("log", "-1", "--format=%s", "main", cwd=shared)
+    assert len(_git("rev-list", "--parents", "-1", "main", cwd=shared).split()) == 3
+
+
+def test_push_directory_output_target_is_idempotent(tmp_path):
+    shared, _ = _make_repository(tmp_path)
+    output = _setup_with(tmp_path / "output", "simData.h5", "field data")
+    cache = tmp_path / "cache"
+
+    assert shared_repo.push_directory(
+        output, "abc123", shared, target="output", cache_dir=cache, author="A", email="a@b", required=True
+    )
+    count = _git("rev-list", "--count", "main", cwd=shared)
+
+    assert not shared_repo.push_directory(
+        output, "abc123", shared, target="output", cache_dir=cache, author="A", email="a@b", required=True
+    )
+    assert _git("rev-list", "--count", "main", cwd=shared) == count
+
+
+def test_push_directory_output_target_refuses_different_content(tmp_path):
+    shared, _ = _make_repository(tmp_path)
+    output = _setup_with(tmp_path / "output", "simData.h5", "field data")
+    cache = tmp_path / "cache"
+
+    assert shared_repo.push_directory(
+        output, "abc123", shared, target="output", cache_dir=cache, author="A", email="a@b", required=True
+    )
+    count = _git("rev-list", "--count", "main", cwd=shared)
+    (output / "simData.h5").write_text("changed")
+
+    with pytest.raises(shared_repo.SharedRepoError, match="different content"):
+        shared_repo.push_directory(
+            output, "abc123", shared, target="output", cache_dir=cache, author="A", email="a@b", required=True
+        )
+    assert _git("rev-list", "--count", "main", cwd=shared) == count
+
+
+def test_push_directory_keeps_setup_and_output_of_same_run_separate(tmp_path):
+    shared, _ = _make_repository(tmp_path)
+    setup = _setup_with(tmp_path / "setup", "input.txt", "setup")
+    output = _setup_with(tmp_path / "output", "simData.h5", "output")
+    cache = tmp_path / "cache"
+
+    assert shared_repo.push_setup(setup, "same", shared, cache_dir=cache, author="A", email="a@b", required=True)
+    assert shared_repo.push_directory(
+        output, "same", shared, target="output", cache_dir=cache, author="A", email="a@b", required=True
+    )
+
+    assert _git("show", "main:runs/same/setup/input.txt", cwd=shared) == "setup"
+    assert _git("show", "main:runs/same/output/simData.h5", cwd=shared) == "output"
+
+
+def test_push_directory_rejects_unsafe_target(tmp_path):
+    for target in ("", ".", "..", "../escape", "a/b", "a b"):
+        with pytest.raises(shared_repo.SharedRepoError, match="safe path component"):
+            shared_repo.push_directory(tmp_path, "uuid", tmp_path / "repository", target=target)

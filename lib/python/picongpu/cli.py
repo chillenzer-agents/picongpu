@@ -22,9 +22,11 @@ through one name (both as a console script and via ``python -m picongpu``):
                               interactive shell with a generated/sourced profile
 - ``picongpu shell [--from <...>] run <command>``
                               run ``<command>`` inside that shell environment
+- ``picongpu upload-output <run_dir>``
+                              publish a completed run's output to the shared repository
 
-The subcommand implementations live in ``picrc_builder`` and ``pic_deps``; this
-module only routes to them.
+The subcommand implementations live in ``picrc_builder``, ``pic_deps`` and
+``pypicongpu.upload_output``; this module only routes to them.
 """
 
 import argparse
@@ -40,6 +42,8 @@ from picongpu._rc_params import rc_params as _rc_params_default
 from picongpu.pic_deps import main as deps_main
 from picongpu.picrc_builder import main as rc_build
 from picongpu.pypicongpu.runner import generate_bare_profile
+from picongpu.pypicongpu.shared_repo import SharedRepoError
+from picongpu.pypicongpu.upload_output import upload_output
 
 __all__ = ["main"]
 
@@ -54,6 +58,7 @@ _DESC = (
     "  shell [--from PATH]      interactive shell with the generated/sourced profile\n"
     "  shell [--from PATH] run <command>\n"
     "                           run <command> inside the corresponding shell environment\n"
+    "  upload-output RUN_DIR    publish a completed run's simulation output to the shared repository\n"
 )
 
 PROFILE_NAME = "picongpu.profile"
@@ -176,6 +181,31 @@ def main(argv=None) -> int:
     )
     shell_run.add_argument("run_command", nargs=argparse.REMAINDER)
 
+    upload_parser = sub.add_parser(
+        "upload-output", help="publish a completed run's simulation output to the shared repository"
+    )
+    upload_parser.add_argument(
+        "run_dir",
+        type=Path,
+        help="organised run directory (after the simulation has completed)",
+    )
+    upload_parser.add_argument(
+        "--repository",
+        default=None,
+        help="override the configured shared_repo repository",
+    )
+    upload_parser.add_argument(
+        "--branch",
+        default=None,
+        help="override the configured shared_repo_branch (default: main)",
+    )
+    upload_parser.add_argument(
+        "--cache",
+        dest="cache_dir",
+        default=None,
+        help="override the configured shared_repo_cache directory",
+    )
+
     args = parser.parse_args(argv)
 
     if args.command == "config":
@@ -196,6 +226,23 @@ def main(argv=None) -> int:
             if not command:
                 parser.error("shell run: no command given")
         return shell(args.from_path, command)
+
+    if args.command == "upload-output":
+        try:
+            published = upload_output(
+                args.run_dir,
+                repository=args.repository,
+                branch=args.branch,
+                cache_dir=args.cache_dir,
+            )
+        except (SharedRepoError, OSError) as error:
+            print(f"error: {error}", file=sys.stderr)
+            return 1
+        if published:
+            print(f"Published simulation output of {args.run_dir}.")
+        else:
+            print(f"Simulation output of {args.run_dir} is already published.")
+        return 0
 
     return 0
 

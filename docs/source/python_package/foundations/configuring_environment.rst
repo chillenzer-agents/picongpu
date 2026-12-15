@@ -505,6 +505,40 @@ credential helper instead. The copy of the runtime configuration recorded in
 the setup (``metadata/rc_params.json``) has the userinfo stripped from
 ``shared_repo``, but the live configuration still needs the real URL.
 
+.. _configuring_env_upload_output:
+
+Publishing Simulation Outputs
+-----------------------------
+
+Once the simulation has completed, the output of a run can be published to the
+same shared repository under ``runs/<run_uuid>/output/``
+(while the setup is published under ``runs/<run_uuid>/setup/``).
+This is an explicit, one-shot command -- there is no scheduler polling and no
+watch mode; run it after the simulation has finished:
+
+.. literalinclude:: ../snippets/running_simulation/picongpu_upload_output.sh
+   :language: bash
+   :start-after: BEGIN-PICONGPU-UPLOAD-OUTPUT
+   :end-before: END-PICONGPU-UPLOAD-OUTPUT
+
+* The run UUID is read from the organised run directory's metadata
+  (``<run_dir>/input/metadata/pypicongpu_runner.json``).
+* The output directory is resolved from the run directory: if
+  ``<run_dir>/simOutput`` exists it is used directly; otherwise the generated
+  ``<run_dir>/link_results.sh`` is executed with a temporary target and the
+  resulting symlink is resolved. The resolved directory must exist and be a
+  directory (a cleaned-up target is an error).
+* ``shared_repo`` and ``shared_repo_branch`` (``main`` by default) come from
+  the runtime configuration, as does the cache location
+  (``shared_repo_cache``); ``--repository``, ``--branch`` and ``--cache``
+  override them for a single invocation. The cache/lock/retry, origin, clean
+  and credential-redaction rules are the same as for setup publishing.
+* Only the files present in the output directory are uploaded (text-only; no
+  annex/DataLad handling). Re-uploading identical content is idempotent and
+  reports that the output is already published; changed content for the same
+  run UUID is refused as a conflict. Errors fail the command with a nonzero
+  exit status.
+
 Setting Up a System Without a Preset
 ------------------------------------
 

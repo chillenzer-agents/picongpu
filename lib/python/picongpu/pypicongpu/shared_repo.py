@@ -13,6 +13,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+from contextlib import contextmanager
 from pathlib import Path
 
 
@@ -158,105 +159,141 @@ def _ensure_clean(cache):
         raise SharedRepoError(f"cache directory {cache} has local changes; remove them or choose a different cache_dir")
 
 
+def _snapshot_setup(cache, setup, run_uuid, identity, temporary):
+    """Create the setup snapshot commit in the cache's object store; None if the setup is empty."""
+    source_env = {
+        **identity,
+        "GIT_DIR": str(cache / ".git"),
+        "GIT_WORK_TREE": str(setup),
+        "GIT_INDEX_FILE": str(temporary / "source.index"),
+    }
+    # --sparse is needed because the cache has sparse-checkout enabled; the
+    # destination deliberately uses the real index to avoid fetching other runs' blobs.
+    _checked("read-tree", "--empty", cwd=setup, env=source_env)
+    _checked("add", "--sparse", "-A", "-f", "--", ".", cwd=setup, env=source_env)
+    source_tree = _checked("write-tree", cwd=setup, env=source_env)
+    if _checked("cat-file", "-s", source_tree, cwd=cache) == "0":
+        return None
+    source = _checked("commit-tree", source_tree, "-m", f"setup of run {run_uuid}", cwd=setup, env=source_env)
+    return source, source_tree
+
+
+def _check_existing_run(cache, branch, prefix, run_uuid, source_tree):
+    """Return True if the run is already published identically, False if absent; raise on conflict."""
+    existing = _rev_parse(cache, f"origin/{branch}:{prefix}")
+    if existing is None:
+        return False
+    if existing == source_tree:
+        return True
+    raise SharedRepoError(f"run {run_uuid} already exists in the shared repository with different content")
+
+
+def _build_graft(cache, branch, prefix, source, identity):
+    """Create the two-parent merge commit that adds the source tree at prefix."""
+    _checked("reset", "--hard", f"origin/{branch}", cwd=cache)
+    _checked("sparse-checkout", "set", "--cone", prefix, cwd=cache)
+    _checked("read-tree", f"--prefix={prefix}/", source, cwd=cache)
+    merged_tree = _checked("write-tree", cwd=cache)
+    head = _checked("rev-parse", "HEAD", cwd=cache)
+    return _checked(
+        "commit-tree",
+        merged_tree,
+        "-p",
+        head,
+        "-p",
+        source,
+        "-m",
+        f"Add '{prefix}/' from commit '{source}'",
+        cwd=cache,
+        env=identity,
+    )
+
+
+def _fetch_branch(cache, branch):
+    fetch = _git("fetch", "--prune", "origin", branch, cwd=cache)
+    if fetch.returncode != 0:
+        raise _initial_commit_error(branch, fetch.stderr.strip())
+
+
+def _push_with_retry(cache, branch, prefix, source, source_tree, run_uuid, identity, retries):
+    published = False
+    try:
+        for attempt in range(retries + 1):
+            if _check_existing_run(cache, branch, prefix, run_uuid, source_tree):
+                return False
+            graft = _build_graft(cache, branch, prefix, source, identity)
+            push = _git("push", "origin", f"{graft}:refs/heads/{branch}", cwd=cache)
+            if push.returncode == 0:
+                _checked("reset", "--hard", graft, cwd=cache)
+                published = True
+                return True
+            if attempt < retries:
+                _fetch_branch(cache, branch)
+        raise SharedRepoError(f"could not push to the shared repository: {(push.stderr or push.stdout).strip()}")
+    finally:
+        if not published:
+            _git("reset", "--hard", f"origin/{branch}", cwd=cache)
+
+
 def _publish(cache, setup, run_uuid, branch, author, email, retries):
     identity = _identity(author, email)
     temporary = Path(tempfile.mkdtemp(prefix="picongpu-shared-repo-"))
     try:
-        source_env = {
-            **identity,
-            "GIT_DIR": str(cache / ".git"),
-            "GIT_WORK_TREE": str(setup),
-            "GIT_INDEX_FILE": str(temporary / "source.index"),
-        }
-        # --sparse is needed because the cache has sparse-checkout enabled; the
-        # destination deliberately uses the real index to avoid fetching other runs' blobs.
-        _checked("read-tree", "--empty", cwd=setup, env=source_env)
-        _checked("add", "--sparse", "-A", "-f", "--", ".", cwd=setup, env=source_env)
-        source_tree = _checked("write-tree", cwd=setup, env=source_env)
-        if _checked("cat-file", "-s", source_tree, cwd=cache) == "0":
+        snapshot = _snapshot_setup(cache, setup, run_uuid, identity, temporary)
+        if snapshot is None:
             logging.warning("setup directory %s is empty; nothing to publish", setup)
             return False
-        source = _checked("commit-tree", source_tree, "-m", f"setup of run {run_uuid}", cwd=setup, env=source_env)
-
+        source, source_tree = snapshot
         prefix = f"runs/{run_uuid}/setup"
-        published = False
-        try:
-            for attempt in range(retries + 1):
-                existing = _rev_parse(cache, f"origin/{branch}:{prefix}")
-                if existing is not None:
-                    if existing == source_tree:
-                        return False
-                    raise SharedRepoError(
-                        f"run {run_uuid} already exists in the shared repository with different content"
-                    )
-                _checked("reset", "--hard", f"origin/{branch}", cwd=cache)
-                _checked("sparse-checkout", "set", "--cone", prefix, cwd=cache)
-                _checked("read-tree", f"--prefix={prefix}/", source, cwd=cache)
-                merged_tree = _checked("write-tree", cwd=cache)
-                head = _checked("rev-parse", "HEAD", cwd=cache)
-                graft = _checked(
-                    "commit-tree",
-                    merged_tree,
-                    "-p",
-                    head,
-                    "-p",
-                    source,
-                    "-m",
-                    f"Add '{prefix}/' from commit '{source}'",
-                    cwd=cache,
-                    env=identity,
-                )
-                push = _git("push", "origin", f"{graft}:refs/heads/{branch}", cwd=cache)
-                if push.returncode == 0:
-                    _checked("reset", "--hard", graft, cwd=cache)
-                    published = True
-                    return True
-                if attempt < retries:
-                    fetch = _git("fetch", "--prune", "origin", branch, cwd=cache)
-                    if fetch.returncode != 0:
-                        raise _initial_commit_error(branch, fetch.stderr.strip())
-            raise SharedRepoError(f"could not push to the shared repository: {(push.stderr or push.stdout).strip()}")
-        finally:
-            if not published:
-                _git("reset", "--hard", f"origin/{branch}", cwd=cache)
+        return _push_with_retry(cache, branch, prefix, source, source_tree, run_uuid, identity, retries)
     finally:
         shutil.rmtree(temporary, ignore_errors=True)
+
+
+def _clone_cache(cache, url):
+    if cache.exists() and not cache.is_dir():
+        raise SharedRepoError(f"cache path {cache} is not a directory")
+    if cache.is_dir() and any(cache.iterdir()):
+        raise SharedRepoError(
+            f"cache directory {cache} exists but is not a git repository; remove it or choose a different cache_dir"
+        )
+    _checked(
+        "clone",
+        "--filter=blob:none",
+        "--sparse",
+        url,
+        str(cache),
+        error="could not clone the shared repository",
+    )
+
+
+def _prepare_cache(cache, url, branch):
+    if not (cache / ".git").exists():
+        _clone_cache(cache, url)
+    _verify_origin(cache, url)
+    _ensure_clean(cache)
+    _fetch_branch(cache, branch)
+    if _rev_parse(cache, f"refs/remotes/origin/{branch}") is None:
+        raise _initial_commit_error(branch)
+
+
+@contextmanager
+def _locked(lock_path):
+    with lock_path.open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)
 
 
 def _publish_locked(setup_dir, run_uuid, url, cache_dir, branch, author, email, retries):
     setup = Path(setup_dir).expanduser().absolute()
     cache = _cache_path(url, cache_dir)
     cache.parent.mkdir(parents=True, exist_ok=True)
-    lock_path = Path(f"{cache}.lock")
-    with lock_path.open("w") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        try:
-            if not (cache / ".git").exists():
-                if cache.exists() and not cache.is_dir():
-                    raise SharedRepoError(f"cache path {cache} is not a directory")
-                if cache.is_dir() and any(cache.iterdir()):
-                    raise SharedRepoError(
-                        f"cache directory {cache} exists but is not a git repository; "
-                        "remove it or choose a different cache_dir"
-                    )
-                _checked(
-                    "clone",
-                    "--filter=blob:none",
-                    "--sparse",
-                    url,
-                    str(cache),
-                    error="could not clone the shared repository",
-                )
-            _verify_origin(cache, url)
-            _ensure_clean(cache)
-            fetch = _git("fetch", "--prune", "origin", branch, cwd=cache)
-            if fetch.returncode != 0:
-                raise _initial_commit_error(branch, fetch.stderr.strip())
-            if _rev_parse(cache, f"refs/remotes/origin/{branch}") is None:
-                raise _initial_commit_error(branch)
-            return _publish(cache, setup, run_uuid, branch, author, email, retries)
-        finally:
-            fcntl.flock(lock, fcntl.LOCK_UN)
+    with _locked(Path(f"{cache}.lock")):
+        _prepare_cache(cache, url, branch)
+        return _publish(cache, setup, run_uuid, branch, author, email, retries)
 
 
 def push_setup(

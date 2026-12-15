@@ -97,8 +97,8 @@ def test_shell_run_propagates_failure_status():
         assert cli.shell(Path(d), ["false"]) == 1
 
 
-def test_rc_print_returns_zero(capsys):
-    assert cli.main(["rc", "print"]) == 0
+def test_config_print_returns_zero(capsys):
+    assert cli.main(["config", "print"]) == 0
     out = capsys.readouterr().out
     assert "preset" in out or "dirty_reset_policy" in out
 

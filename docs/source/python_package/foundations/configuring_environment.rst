@@ -42,7 +42,7 @@ If the package is installed (see :ref:`Running Your Simulation <python_package/f
 you can invoke ``picongpu`` directly.
 You can also run it without installing anything
 using the `uv <https://docs.astral.sh/uv/>`__ tool;
-just substitute the subcommand of your choice for ``rc build``:
+just substitute the subcommand of your choice for ``config build``:
 
 .. literalinclude:: ../snippets/configuring_environment/picongpu_uv.sh
    :language: bash
@@ -53,7 +53,7 @@ Building a Runtime Configuration
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 In order to streamline the onboarding onto a new system,
-``picongpu rc build`` guides you interactively through writing a runtime
+``picongpu config build`` guides you interactively through writing a runtime
 configuration file ``.picongpurc.toml``:
 it lets you pick one of the available presets (see `Presets`_ below)
 and asks for the required parameters as well as any additional fine-tuning.
@@ -63,10 +63,10 @@ so you can just press enter to accept it.
 This applies only to explicitly registered preset parameters;
 currently that is the ``pic_libs`` directory on ``rosi-hzdr``.
 
-.. literalinclude:: ../snippets/configuring_environment/picongpu_rc_build.sh
+.. literalinclude:: ../snippets/configuring_environment/picongpu_config_build.sh
    :language: bash
-   :start-after: BEGIN-PICONGPU-RC-BUILD
-   :end-before: END-PICONGPU-RC-BUILD
+   :start-after: BEGIN-PICONGPU-CONFIG-BUILD
+   :end-before: END-PICONGPU-CONFIG-BUILD
 
 The canonical location for the generated file is
 ``$XDG_CONFIG_HOME/picongpu/picongpurc.toml``,
@@ -83,13 +83,13 @@ Inspecting the Resulting Configuration
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 Once a runtime configuration is in place,
-``picongpu rc print`` prints the full, resolved ``rc_params`` content as TOML --
+``picongpu config print`` prints the full, resolved ``rc_params`` content as TOML --
 exactly the values the package would use when (re)rendering the profile:
 
-.. literalinclude:: ../snippets/configuring_environment/picongpu_rc_print.sh
+.. literalinclude:: ../snippets/configuring_environment/picongpu_config_print.sh
    :language: bash
-   :start-after: BEGIN-PICONGPU-RC-PRINT
-   :end-before: END-PICONGPU-RC-PRINT
+   :start-after: BEGIN-PICONGPU-CONFIG-PRINT
+   :end-before: END-PICONGPU-CONFIG-PRINT
 
 This is a convenient way to check which preset was picked up
 and which additional parameters (if any) are still missing.

@@ -33,7 +33,7 @@ __all__ = ["main"]
 _NON_REQUIRED_KEYS = {parameter.rc_key for parameter in PROFILE_PARAMETERS if not parameter.is_required}
 
 _DESC = (
-    "picongpu rc build -- interactive .picongpurc.toml configuration builder\n"
+    "picongpu config build -- interactive .picongpurc.toml configuration builder\n"
     "\n"
     "Guides you through creating or completing a PIConGPU configuration file."
     " If a path to an existing .picongpurc.toml is given, the tool loads it"
@@ -316,7 +316,7 @@ def write_output(output, path):
 
 
 def main(argv=None):
-    """Entry point for the ``picongpu rc build`` subcommand.
+    """Entry point for the ``picongpu config build`` subcommand.
 
     Runs the interactive builder and aborts cleanly on Ctrl-C: all prompts go
     through ``_ask`` (``unsafe_ask``), which lets ``KeyboardInterrupt`` reach
@@ -337,7 +337,7 @@ def main(argv=None):
 
 def _run(argv=None):
     parser = argparse.ArgumentParser(
-        prog="picongpu rc build",
+        prog="picongpu config build",
         description=_DESC,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )

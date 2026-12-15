@@ -23,12 +23,12 @@ for alternatives and details).
 Step 2: Build Your Runtime Configuration
 ----------------------------------------
 
-.. literalinclude:: snippets/quickstart/picongpu_rc_build.sh
+.. literalinclude:: snippets/quickstart/picongpu_config_build.sh
    :language: bash
-   :start-after: BEGIN-PICONGPU-RC-BUILD
-   :end-before: END-PICONGPU-RC-BUILD
+   :start-after: BEGIN-PICONGPU-CONFIG-BUILD
+   :end-before: END-PICONGPU-CONFIG-BUILD
 
-``picongpu rc build`` guides you interactively through writing the
+``picongpu config build`` guides you interactively through writing the
 ``.picongpurc.toml`` runtime configuration.
 See :ref:`Configuring Your Environment <python_package/foundations/configuring_environment:Configuring Your Environment>`.
 

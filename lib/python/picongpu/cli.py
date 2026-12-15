@@ -1,7 +1,6 @@
 # /// script
-# requires-python = ">=3.11"
 # dependencies = [
-#   "picongpu @ git+https://github.com/ComputationalRadiationPhysics/picongpu@dev#subdirectory=lib/python"
+#   "picongpu"
 # ]
 # ///
 """
@@ -15,8 +14,8 @@ License: GPLv3+
 Dispatches to the individual tools as subcommands, so everything can be invoked
 through one name (both as a console script and via ``python -m picongpu``):
 
-- ``picongpu rc build``       interactive ``.picongpurc.toml`` builder
-- ``picongpu rc print``       print the full resolved ``rc_params`` content
+- ``picongpu config build``   interactive ``.picongpurc.toml`` builder
+- ``picongpu config print``   print the full resolved ``rc_params`` content
 - ``picongpu dependencies install``  best-effort dependency auto-installation
 - ``picongpu dependencies check``    verify the preset's dependency directories
 - ``picongpu shell [--from <setup_dir_or_run_dir>]``
@@ -48,8 +47,8 @@ _DESC = (
     "picongpu -- general entry point for the PIConGPU Python-layer tools\n"
     "\n"
     "Subcommands:\n"
-    "  rc build                 interactive .picongpurc.toml configuration builder\n"
-    "  rc print                 print the full resolved rc_params content\n"
+    "  config build             interactive .picongpurc.toml configuration builder\n"
+    "  config print             print the full resolved rc_params content\n"
     "  dependencies install     run the preset's dependencies_autoinstall.sh (best-effort)\n"
     "  dependencies check       verify each dependency directory the script owns\n"
     "  shell [--from PATH]      interactive shell with the generated/sourced profile\n"
@@ -138,10 +137,10 @@ def main(argv=None) -> int:
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
-    rc = sub.add_parser("rc", help="rc_params related tools")
-    rc_sub = rc.add_subparsers(dest="rc_command", required=True)
-    rc_build_parser = rc_sub.add_parser("build", help="interactive .picongpurc.toml configuration builder")
-    rc_build_parser.add_argument(
+    config = sub.add_parser("config", help="rc_params related tools")
+    config_sub = config.add_subparsers(dest="config_command", required=True)
+    config_build_parser = config_sub.add_parser("build", help="interactive .picongpurc.toml configuration builder")
+    config_build_parser.add_argument(
         "config",
         nargs="?",
         default=None,
@@ -149,7 +148,7 @@ def main(argv=None) -> int:
         help="Path to a .picongpurc.toml to load and complete. If the path does "
         "not exist (or is a directory), a new configuration is created there.",
     )
-    rc_sub.add_parser("print", help="print the full resolved rc_params content")
+    config_sub.add_parser("print", help="print the full resolved rc_params content")
 
     deps = sub.add_parser("dependencies", help="preset dependency tools")
     deps_sub = deps.add_subparsers(dest="dependencies_command", required=True)
@@ -179,8 +178,8 @@ def main(argv=None) -> int:
 
     args = parser.parse_args(argv)
 
-    if args.command == "rc":
-        if args.rc_command == "build":
+    if args.command == "config":
+        if args.config_command == "build":
             return rc_build([str(args.config)] if args.config is not None else [])
         return _print_rc(_rc_params_default)
 

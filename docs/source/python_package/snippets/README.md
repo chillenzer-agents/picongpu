@@ -11,7 +11,7 @@ exactly the code that is executed in CI**.
 - Each snippet is a real, minimal, faithful script in one of the topic
   subdirectories (mirroring the documentation chapter it belongs to):
    - `configuring_environment/`: `rc_params` usage and the `picongpu`
-     configuration commands (`rc`, `dependencies`)
+     configuration commands (`config`, `dependencies`)
    - `defining_simulation/`: PICMI input scripts
    - `running_simulation/`: bash commands and workflow invocations
      (plus the install commands rendered on the `python_package/selected_topics/install` page)

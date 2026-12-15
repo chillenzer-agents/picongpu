@@ -99,6 +99,12 @@ TOML_EXPECTED = {
         "profile_template_content": "echo {{{my_rc_params_value}}}",
         "profile_template_path": "/path/to/my/profile-template",
     },
+    "configuring_environment/rc_params_shared_repo.toml": {
+        "shared_repo": "/path/to/shared.git",
+        "shared_repo_cache": "/path/to/cache",
+        "shared_repo_required": True,
+        "shared_repo_branch": "main",
+    },
     "conquering_new_cluster/picongpurc.toml": {
         "profile_template_path": "/path/to/custom.profile",
         "tbg_submit": "sbatch",

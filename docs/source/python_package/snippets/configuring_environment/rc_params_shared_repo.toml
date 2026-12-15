@@ -1,0 +1,5 @@
+shared_repo = "/path/to/shared.git"
+# optional:
+shared_repo_cache = "/path/to/cache"
+shared_repo_required = true
+shared_repo_branch = "main"

@@ -173,11 +173,14 @@ The Workflow
 in the `Common Workflow Language (CWL) <https://www.commonwl.org/>`__
 (version 1.2),
 which is written into the setup directory as ``workflow/workflow.cwl``.
-If a shared repository is configured
-(see :ref:`Publishing Setups to a Shared Repository <configuring_env_shared_repo>`),
-``simulation.run()`` publishes the generated setup there before the workflow starts.
-This is opt-in: publishing is attempted only when ``shared_repo`` holds a non-empty value
-(any non-empty value triggers an attempt), and ``simulation.write_input_file()`` never publishes.
+If archive targets are configured
+(see :ref:`Publishing to Archive Targets <configuring_env_archive>`),
+``simulation.run()`` publishes the generated setup to every archive target whose
+``content`` includes ``"setup"`` before the workflow starts.
+This is opt-in: publishing is attempted only when at least one archive target is configured,
+and ``simulation.write_input_file()`` never publishes.
+Each target's ``required`` setting (default ``true``) controls whether a
+publishing failure aborts the run or is only logged as a warning.
 The workflow consists of four steps:
 
 1. **build**
@@ -255,9 +258,11 @@ Uploading the Simulation Output
 
 After the simulation has completed,
 ``picongpu upload-output <run_dir>`` publishes the complete organised run
-directory to the shared repository under ``runs/<run_uuid>/output/``
+directory to the configured archive targets under ``runs/<run_uuid>/output/``
 (see :ref:`Publishing Simulation Outputs <configuring_env_upload_output>`
-for ``shared_repo`` / ``shared_repo_branch`` configuration).
+for the ``archive`` configuration).
+By default every target whose ``content`` includes ``"output"`` is used;
+repeatable ``--archive NAME`` flags restrict the upload to named targets.
 It reads the run UUID from ``input/metadata/pypicongpu_runner.json``.
 The payload is everything under the run directory, including ``input/``,
 ``tbg/``, ``submission_information.txt``, ``link_results.sh``,
@@ -267,19 +272,25 @@ Symbolic links are dereferenced and their target content is uploaded at the
 link's path (escaping links are included; only dangling links, cycles,
 unreadable entries and special files are rejected).
 
-The output size policy defaults to a total payload of 10 GB, 3 GB per file and
-20,000 entries, warns at 80% of a limit and never prompts. Exceeding a limit
-rejects the upload with exit code 3 before any repository/cache access; use
-``--max-total-size``, ``--max-file-size``, ``--max-files`` or repeatable
-``--exclude`` patterns to tune it, ``--skip-oversized`` to skip only per-file
-violations (recorded in the upload manifest), and ``--dry-run`` to inspect the
-inventory first (exit code 0 for an accepted dry run, 3 if it would be
-rejected). Excludes and skipped files are recorded in
-``.picongpu-upload-manifest.json`` at the output root.
+Each selected target gets its own plan from its own exclude patterns and size
+limits, so different targets may upload different trees and manifests. The
+output size policy defaults to a total payload of 10 GB, 3 GB per file and
+20,000 entries per target, warns at 80% of a limit and never prompts. Global
+CLI overrides (``--max-total-size``, ``--max-file-size``, ``--max-files`` and
+repeatable ``--exclude`` patterns, which replace each target's configured
+list) apply to all selected targets for one invocation. Exceeding a limit
+rejects the upload with exit code 3 after preflighting all selected targets
+and before any repository/cache access; use ``--skip-oversized`` to skip only
+per-file violations (recorded in each target's upload manifest) and
+``--dry-run`` to inspect the per-target inventories first (exit code 0 for an
+accepted dry run, 3 if any selected target would be rejected). Excludes and
+skipped files are recorded in ``.picongpu-upload-manifest.json`` at each
+target's output root.
 Text payloads use the plain git publisher; binary payloads require an
 annex-enabled target dataset and git-annex (see the configuration section for
-prerequisites). The upload has no watch mode or scheduler polling, and is
-idempotent for identical content:
+prerequisites). The upload has no watch mode or scheduler polling, is
+idempotent for identical content, and only fails the command for required
+targets (``required = false`` failures are warnings):
 
 .. literalinclude:: ../snippets/running_simulation/picongpu_upload_output.sh
    :language: bash

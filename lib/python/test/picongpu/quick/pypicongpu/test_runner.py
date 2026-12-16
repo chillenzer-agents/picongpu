@@ -258,3 +258,40 @@ def test_write_input_file_wires_public_flags_into_workflow_input(picmi_sim, tmp_
         workflow_input = json.loads(picmi_sim.picongpu_get_runner().workflow_input_path.read_text())
         assert workflow_input["build_cmake_build_system"] == "Ninja"
         assert workflow_input["run_cfg_file"] == "my.cfg"
+
+
+def test_generate_redacts_archive_repository_credentials(picmi_sim, tmp_path, monkeypatch):
+    config = _rc_params_with_picongpurc(
+        monkeypatch,
+        "[[archive]]\n"
+        'name = "primary"\n'
+        'type = "git"\n'
+        'repository = "https://user:secret@example.org/primary.git"\n'
+        "[[archive]]\n"
+        'name = "plain"\n'
+        'type = "git"\n'
+        'repository = "/local/plain.git"\n',
+    )
+    setup_dir = tmp_path / "setup"
+    Runner(sim=picmi_sim, setup_dir=setup_dir).generate()
+
+    recorded = json.loads((setup_dir / "metadata" / "rc_params.json").read_text())["archive"]
+    assert [target["repository"] for target in recorded] == [
+        "https://example.org/primary.git",
+        "/local/plain.git",
+    ]
+    # the live configuration keeps the real repository URL
+    assert config["archive"][0]["repository"] == "https://user:secret@example.org/primary.git"
+
+
+def test_generate_redacts_archive_repository_credentials_single_table(picmi_sim, tmp_path, monkeypatch):
+    config = _rc_params_with_picongpurc(
+        monkeypatch,
+        '[archive]\ntype = "git"\nrepository = "https://user:secret@example.org/single.git"\n',
+    )
+    setup_dir = tmp_path / "setup-single"
+    Runner(sim=picmi_sim, setup_dir=setup_dir).generate()
+
+    recorded = json.loads((setup_dir / "metadata" / "rc_params.json").read_text())["archive"]
+    assert recorded["repository"] == "https://example.org/single.git"
+    assert config["archive"]["repository"] == "https://user:secret@example.org/single.git"

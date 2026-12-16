@@ -34,8 +34,8 @@ from rocrate.rocrate import ROCrate
 from picongpu import core, rc_params
 from picongpu.templates import path as tpath
 
+from .archive_config import redact_archive_repositories
 from .rendering import Renderer
-from .shared_repo import redact_credentials
 from .simulation import Simulation
 from .util import alt
 
@@ -505,8 +505,7 @@ class Runner(BaseModel):
 
         self.store_metadata(self.model_dump(mode="json"), filename="pypicongpu_runner.json")
         rc_metadata = rc_params.model_dump(mode="json")
-        if rc_metadata.get("shared_repo"):
-            rc_metadata["shared_repo"] = redact_credentials(rc_metadata["shared_repo"])
+        redact_archive_repositories(rc_metadata)
         self.store_metadata(rc_metadata, filename="rc_params.json")
 
         self._write_rocrate()

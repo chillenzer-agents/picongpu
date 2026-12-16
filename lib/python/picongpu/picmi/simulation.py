@@ -53,7 +53,7 @@ from picongpu.picmi._species_requirements import (
 )
 from picongpu.picmi.memory_config import MemoryConfig
 from picongpu.picmi.precision_config import PrecisionConfig
-from picongpu.pypicongpu import shared_repo
+from picongpu.pypicongpu import archive_config, shared_repo
 from picongpu.pypicongpu.backgroundfield import BackgroundField as PyPIConGPUBackgroundField
 from picongpu.pypicongpu.output.openpmd_plugin import FieldDump as PyPIConGPUFieldDump
 from picongpu.pypicongpu.output.openpmd_plugin import OpenPMDPlugin
@@ -792,23 +792,19 @@ class Simulation(picmistandard.PICMI_Simulation):
         """build and run PIConGPU simulation"""
         runner = self.picongpu_get_runner(setup_dir=setup_dir, run_dir=run_dir)
         runner.generate(**flags)
-        repository = rc_params.get("shared_repo")
-        if repository:
-            annex_options = {}
-            if rc_params.get("shared_repo_annex_remote") is not None:
-                annex_options["annex_remote"] = rc_params.get("shared_repo_annex_remote")
-            if rc_params.get("shared_repo_annex_jobs") is not None:
-                annex_options["annex_jobs"] = rc_params.get("shared_repo_annex_jobs")
+        targets = archive_config.parse_archive_targets(rc_params)
+        for target in archive_config.archive_targets_for_content(targets, "setup"):
             shared_repo.push_setup(
                 runner.setup_dir,
                 runner.run_uuid,
-                repository,
-                cache_dir=rc_params.get("shared_repo_cache"),
-                branch=rc_params.get("shared_repo_branch", "main"),
-                required=rc_params.get("shared_repo_required", False),
+                target.repository,
+                cache_dir=target.cache,
+                branch=target.branch,
+                required=target.required,
                 author=rc_params.get("author"),
                 email=rc_params.get("email"),
-                **annex_options,
+                annex_remote=target.annex_remote,
+                annex_jobs=target.annex_jobs,
             )
         runner.run()
 

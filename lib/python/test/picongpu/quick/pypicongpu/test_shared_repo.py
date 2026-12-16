@@ -327,10 +327,12 @@ def test_picongpu_run_publishes_setup_before_run(tmp_path):
         patch(
             "picongpu.picmi.simulation.rc_params",
             {
-                "shared_repo": "/a",
-                "shared_repo_cache": "/c",
-                "shared_repo_required": True,
-                "shared_repo_branch": "trunk",
+                "archive": {
+                    "type": "git",
+                    "repository": "/a",
+                    "cache": "/c",
+                    "branch": "trunk",
+                },
                 "author": "A",
                 "email": "a@b",
             },
@@ -352,10 +354,124 @@ def test_picongpu_run_publishes_setup_before_run(tmp_path):
         required=True,
         author="A",
         email="a@b",
+        annex_remote="s3",
+        annex_jobs=None,
     )
 
 
-def test_picongpu_run_skips_publishing_without_shared_repo(tmp_path):
+def test_picongpu_run_publishes_setup_to_all_setup_targets_only(tmp_path):
+    events = []
+    fake = _fake_runner(tmp_path, events)
+    calls = []
+
+    def fake_push(*args, **kwargs):
+        calls.append((args, kwargs))
+        events.append("push")
+
+    with (
+        patch.object(Simulation, "picongpu_get_runner", return_value=fake),
+        patch(
+            "picongpu.picmi.simulation.rc_params",
+            {
+                "archive": [
+                    {
+                        "name": "setup-a",
+                        "type": "git",
+                        "content": ["setup"],
+                        "repository": "/a",
+                        "cache": "/c",
+                        "branch": "trunk",
+                        "annex_remote": "custom",
+                        "annex_jobs": 3,
+                    },
+                    {
+                        "name": "output-only",
+                        "type": "git",
+                        "content": ["output"],
+                        "repository": "/out",
+                    },
+                    {
+                        "name": "setup-b",
+                        "type": "git",
+                        "content": ["setup", "output"],
+                        "repository": "/b",
+                        "required": False,
+                    },
+                ],
+                "author": "A",
+                "email": "a@b",
+            },
+        ),
+        patch("picongpu.picmi.simulation.shared_repo.push_setup", side_effect=fake_push),
+    ):
+        Simulation.model_construct().picongpu_run()
+
+    assert events == ["generate", "push", "push", "run"]
+    assert [call[0][2] for call in calls] == ["/a", "/b"]
+    first_args, first_kwargs = calls[0]
+    assert first_args == (fake.setup_dir, "deadbeef", "/a")
+    assert first_kwargs == {
+        "cache_dir": "/c",
+        "branch": "trunk",
+        "required": True,
+        "author": "A",
+        "email": "a@b",
+        "annex_remote": "custom",
+        "annex_jobs": 3,
+    }
+    _, second_kwargs = calls[1]
+    assert second_kwargs["required"] is False
+    assert second_kwargs["branch"] == "main"
+    assert second_kwargs["annex_remote"] == "s3"
+    assert second_kwargs["annex_jobs"] is None
+
+
+def test_picongpu_run_setup_required_default_aborts_before_run(tmp_path):
+    events = []
+    fake = _fake_runner(tmp_path, events)
+
+    def fail(*args, **kwargs):
+        events.append("push")
+        raise shared_repo.SharedRepoError("simulated publish failure")
+
+    with (
+        patch.object(Simulation, "picongpu_get_runner", return_value=fake),
+        patch(
+            "picongpu.picmi.simulation.rc_params",
+            {"archive": {"type": "git", "repository": "/a"}},
+        ),
+        patch("picongpu.picmi.simulation.shared_repo.push_setup", side_effect=fail) as push,
+    ):
+        with pytest.raises(shared_repo.SharedRepoError, match="simulated publish failure"):
+            Simulation.model_construct().picongpu_run()
+
+    assert events == ["generate", "push"]
+    assert push.call_args.kwargs["required"] is True
+
+
+def test_picongpu_run_setup_optional_failure_continues(tmp_path):
+    events = []
+    fake = _fake_runner(tmp_path, events)
+
+    def fail(*args, **kwargs):
+        events.append("push")
+        return False
+
+    with (
+        patch.object(Simulation, "picongpu_get_runner", return_value=fake),
+        patch(
+            "picongpu.picmi.simulation.rc_params",
+            {"archive": {"type": "git", "repository": "/a", "required": False}},
+        ),
+        patch("picongpu.picmi.simulation.shared_repo.push_setup", side_effect=fail) as push,
+    ):
+        Simulation.model_construct().picongpu_run()
+
+    assert events == ["generate", "push", "run"]
+    assert push.call_args.kwargs["required"] is False
+
+
+def test_picongpu_run_skips_publishing_without_archive_targets(tmp_path):
     events = []
     fake = _fake_runner(tmp_path, events)
     with (
@@ -369,6 +485,41 @@ def test_picongpu_run_skips_publishing_without_shared_repo(tmp_path):
         Simulation.model_construct().picongpu_run()
 
     assert events == ["generate", "run"]
+    push.assert_not_called()
+
+
+def test_picongpu_run_setup_optional_failure_warns_and_continues(tmp_path, caplog):
+    events = []
+    fake = _fake_runner(tmp_path, events)
+    with (
+        patch.object(Simulation, "picongpu_get_runner", return_value=fake),
+        patch(
+            "picongpu.picmi.simulation.rc_params",
+            {"archive": {"type": "git", "repository": "/a", "required": False}, "author": "A", "email": "a@b"},
+        ),
+        caplog.at_level(logging.WARNING),
+    ):
+        Simulation.model_construct().picongpu_run()
+
+    assert events == ["generate", "run"]
+    assert "could not publish setup" in caplog.text
+
+
+def test_picongpu_run_rejects_legacy_shared_repo_config(tmp_path):
+    events = []
+    fake = _fake_runner(tmp_path, events)
+    with (
+        patch.object(Simulation, "picongpu_get_runner", return_value=fake),
+        patch(
+            "picongpu.picmi.simulation.rc_params",
+            {"shared_repo": "/a", "shared_repo_branch": "trunk"},
+        ),
+        patch("picongpu.picmi.simulation.shared_repo.push_setup") as push,
+    ):
+        with pytest.raises(ValueError, match="shared_repo"):
+            Simulation.model_construct().picongpu_run()
+
+    assert events == ["generate"]
     push.assert_not_called()
 
 

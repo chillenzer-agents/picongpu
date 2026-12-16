@@ -23,7 +23,7 @@ through one name (both as a console script and via ``python -m picongpu``):
 - ``picongpu shell [--from <...>] run <command>``
                               run ``<command>`` inside that shell environment
 - ``picongpu upload-output <run_dir>``
-                              publish a completed run directory to the shared repository
+                              publish a completed run directory to configured archive targets
 
 The subcommand implementations live in ``picrc_builder``, ``pic_deps`` and
 ``pypicongpu.upload_output``; this module only routes to them.
@@ -39,6 +39,7 @@ from pathlib import Path
 import tomli_w
 
 from picongpu._rc_params import rc_params as _rc_params_default
+from picongpu.pypicongpu.archive_config import ArchiveConfigError, ArchiveSelectionError
 from picongpu.pic_deps import main as deps_main
 from picongpu.picrc_builder import main as rc_build
 from picongpu.pypicongpu.runner import generate_bare_profile
@@ -59,7 +60,7 @@ _DESC = (
     "  shell [--from PATH]      interactive shell with the generated/sourced profile\n"
     "  shell [--from PATH] run <command>\n"
     "                           run <command> inside the corresponding shell environment\n"
-    "  upload-output RUN_DIR    publish a completed run directory to the shared repository\n"
+    "  upload-output RUN_DIR    publish a completed run directory to configured archive targets\n"
 )
 
 PROFILE_NAME = "picongpu.profile"
@@ -203,27 +204,21 @@ def main(argv=None) -> int:
     )
     shell_run.add_argument("run_command", nargs=argparse.REMAINDER)
 
-    upload_parser = sub.add_parser("upload-output", help="publish a completed run directory to the shared repository")
+    upload_parser = sub.add_parser(
+        "upload-output", help="publish a completed run directory to configured archive targets"
+    )
     upload_parser.add_argument(
         "run_dir",
         type=Path,
         help="organised run directory (after the simulation has completed)",
     )
     upload_parser.add_argument(
-        "--repository",
+        "--archive",
+        action="append",
+        dest="archives",
         default=None,
-        help="override the configured shared_repo repository",
-    )
-    upload_parser.add_argument(
-        "--branch",
-        default=None,
-        help="override the configured shared_repo_branch (default: main)",
-    )
-    upload_parser.add_argument(
-        "--cache",
-        dest="cache_dir",
-        default=None,
-        help="override the configured shared_repo_cache directory",
+        metavar="NAME",
+        help="publish output only to this configured archive target (repeatable; default: all targets with content 'output')",
     )
     upload_parser.add_argument(
         "--max-total-size",
@@ -262,7 +257,7 @@ def main(argv=None) -> int:
     upload_parser.add_argument(
         "--dry-run",
         action="store_true",
-        help="print the payload inventory and policy result without accessing the shared repository",
+        help="print the payload inventory and policy result without accessing archive repositories",
     )
 
     args = parser.parse_args(argv)
@@ -288,11 +283,9 @@ def main(argv=None) -> int:
 
     if args.command == "upload-output":
         try:
-            published = upload_output(
+            results = upload_output(
                 args.run_dir,
-                repository=args.repository,
-                branch=args.branch,
-                cache_dir=args.cache_dir,
+                archive_names=args.archives,
                 max_total_size=args.max_total_size,
                 max_file_size=args.max_file_size,
                 max_files=args.max_files,
@@ -300,18 +293,24 @@ def main(argv=None) -> int:
                 skip_oversized=args.skip_oversized,
                 dry_run=args.dry_run,
             )
+        except ArchiveSelectionError as error:
+            print(f"error: {error}", file=sys.stderr)
+            return 2
         except UploadPolicyError as error:
             print(f"error: {error}", file=sys.stderr)
             return 3
-        except (SharedRepoError, OSError) as error:
+        except (ArchiveConfigError, SharedRepoError, OSError) as error:
             print(f"error: {error}", file=sys.stderr)
             return 1
         if args.dry_run:
             return 0
-        if published:
-            print(f"Published simulation output of {args.run_dir}.")
-        else:
-            print(f"Simulation output of {args.run_dir} is already published.")
+        for name, result in results.items():
+            if result.status == "published":
+                print(f"Published simulation output of {args.run_dir} to archive target {name!r}.")
+            elif result.status == "already-published":
+                print(f"Simulation output of {args.run_dir} is already published to archive target {name!r}.")
+            elif result.status == "failed":
+                print(f"Optional archive target {name!r} failed; see warning above.", file=sys.stderr)
         return 0
 
     return 0

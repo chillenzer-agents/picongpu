@@ -460,44 +460,69 @@ By default it raises an exception.
 The special variable ``pic_src_path`` can be used to refer to
 the installation path of PIConGPU itself (see `configuring_env_pic_src_path`_ above).
 
-.. _configuring_env_shared_repo:
+.. _configuring_env_archive:
 
-Publishing Setups to a Shared Repository
-----------------------------------------
+Publishing to Archive Targets
+-----------------------------
 
-The setup generated for a run can be published to a shared git repository
-under ``runs/<uuid>/setup/``.
-Each publish creates a snapshot commit there whose other parent is the
-previous tip of the branch; no history of the setup itself is imported.
-Publishing is opt-in and configured through ``rc_params``
-(and hence also through ``.picongpurc.toml``):
+A setup or simulation output can be published to one or more archive targets
+under ``runs/<uuid>/setup/`` and ``runs/<uuid>/output/`` respectively.
+Each target is a shared git repository (optionally an annex-enabled dataset)
+and each publish creates a snapshot commit there whose other parent is the
+previous tip of the branch; no history of the payload itself is imported.
+Publishing is opt-in and configured through the top-level ``archive`` key of
+``rc_params`` (and hence also through ``.picongpurc.toml``).
 
-.. literalinclude:: ../snippets/configuring_environment/rc_params_shared_repo.toml
+A single target uses an ``[archive]`` table:
+
+.. literalinclude:: ../snippets/configuring_environment/rc_params_archive.toml
    :language: toml
 
-* ``shared_repo`` is the repository to publish to, given as an absolute path,
-  a URL or an scp-like remote such as ``git@host:repo``.
+Multiple targets use repeated ``[[archive]]`` tables; every target then needs
+a unique non-empty ``name``:
+
+.. literalinclude:: ../snippets/configuring_environment/rc_params_archive_multi.toml
+   :language: toml
+
+All target fields are flat (there is no nested options table) and unknown
+fields, unsupported types, invalid sizes/patterns or legacy flat repository
+keys are rejected with a configuration error:
+
+* ``type`` is required and currently only ``"git"`` is supported.
+* ``repository`` is required and gives the repository to publish to as an
+  absolute path, a URL or an scp-like remote such as ``git@host:repo``.
   A filesystem path is normalised to a ``file://`` URL so that git can fetch
   only metadata and not the blobs of other runs.
-* ``shared_repo_cache`` is the local sparse clone used for publishing.
-  It defaults to ``$XDG_CACHE_HOME/picongpu/shared-repo/<hash>``
+* ``name`` is optional for a single target; when more than one target is
+  configured every target needs a unique non-empty ``name`` (used by
+  ``picongpu upload-output --archive NAME``).
+* ``content`` selects which publishing operations use the target: a list of
+  ``"setup"`` and/or ``"output"`` (default: both). Setup publishing uses all
+  targets whose ``content`` includes ``"setup"``; output publishing uses all
+  targets whose ``content`` includes ``"output"`` unless narrowed with
+  ``--archive NAME``.
+* ``required`` defaults to ``true``: a failure raises and aborts the setup run
+  or makes ``picongpu upload-output`` exit nonzero. With ``required = false``
+  a failure is logged as a warning and execution continues (the exit status
+  only becomes nonzero for required targets).
+* ``branch`` is the branch to publish to (``main`` by default).
+* ``cache`` is the local sparse clone used for publishing the target. It
+  defaults to ``$XDG_CACHE_HOME/picongpu/shared-repo/<hash>``
   (``~/.cache/picongpu/shared-repo/<hash>`` if ``XDG_CACHE_HOME`` is unset).
-  The cache is verified to point at ``shared_repo`` and must not contain
-  local changes.
-* ``shared_repo_required`` controls the error policy: by default (``false``)
-  a publishing failure is logged as a warning and the simulation still runs;
-  with ``true`` the failure aborts the run.
-* ``shared_repo_branch`` is the branch to publish to (``main`` by default).
-* ``shared_repo_annex_remote`` is the git-annex special remote to use for
-  binary content (default ``s3``).
-* ``shared_repo_annex_jobs`` optionally sets the number of parallel jobs
-  (``git annex copy -J N``) for annex content uploads.
-* ``shared_repo_output_max_total_size``, ``shared_repo_output_max_file_size``,
-  ``shared_repo_output_max_files`` and ``shared_repo_output_exclude`` configure
-  the output-upload size policy and excludes (see below); CLI flags override
-  them for one invocation.
+  The cache is verified to point at the target's ``repository`` and must not
+  contain local changes.
+* ``annex_remote`` is the git-annex special remote to use for binary content
+  (default ``s3``).
+* ``annex_jobs`` optionally sets the number of parallel jobs
+  (``git annex copy -J N``) for annex content uploads (optional positive int).
+* ``max_total_size``, ``max_file_size``, ``max_files`` and ``exclude``
+  configure the per-target output-upload size policy and exclude patterns
+  (defaults: ``"10GB"``, ``"3GB"``, ``20000`` and ``[]``; sizes accept bytes,
+  decimal units such as ``"500MB"``, binary units such as ``"4GiB"`` and
+  single letters K/M/G/T). CLI flags override them for one invocation as
+  described below.
 
-The shared repository must fulfil a few prerequisites:
+Each target repository must fulfil a few prerequisites:
 it needs to be a bare repository (or have
 ``receive.denyCurrentBranch=updateInstead`` set),
 it needs ``uploadpack.allowFilter=true`` for the partial (blob-less) clone,
@@ -509,8 +534,8 @@ The publishing code needs at least git 2.25 for cone sparse-checkout and
 Text-only payloads are published through plain git (the two-parent snapshot
 graft). Binary content is never committed as a plain git blob: it requires an
 annex-enabled target dataset (a ``git-annex`` branch), ``git-annex`` on
-``PATH``, the configured special remote (``shared_repo_annex_remote``, default
-``s3``) recorded in ``git-annex:remote.log``, and—for S3 remotes—S3
+``PATH``, the target's configured special remote (``annex_remote``, default
+``s3``) recorded in ``git-annex:remote.log``, and---for S3 remotes---S3
 credentials in the process environment (for example by sourcing ``s3.env``;
 ``AWS_*`` variables are passed through to git-annex). ``s3.env`` is never read,
 committed or logged, and a secret guard rejects payload entries named
@@ -525,10 +550,11 @@ refused without falling back to plain git.
 Only the current run's setup is uploaded;
 the cache downloads commit and tree metadata but not the blobs of other runs.
 
-Embedding credentials directly in ``shared_repo`` is discouraged; use a git
-credential helper instead. The copy of the runtime configuration recorded in
-the setup (``metadata/rc_params.json``) has the userinfo stripped from
-``shared_repo``, but the live configuration still needs the real URL.
+Embedding credentials directly in an archive ``repository`` is discouraged;
+use a git credential helper instead. The copy of the runtime configuration
+recorded in the setup (``metadata/rc_params.json``) has the userinfo stripped
+from every archive target's ``repository`` (in both single-table and repeated-table
+form), but the live configuration still needs the real URL.
 
 .. _configuring_env_upload_output:
 
@@ -536,7 +562,7 @@ Publishing Simulation Outputs
 -----------------------------
 
 Once the simulation has completed, the output of a run can be published to the
-same shared repository under ``runs/<run_uuid>/output/``
+configured archive targets under ``runs/<run_uuid>/output/``
 (while the setup is published under ``runs/<run_uuid>/setup/``).
 This is an explicit, one-shot command -- there is no scheduler polling and no
 watch mode; run it after the simulation has finished:
@@ -546,6 +572,10 @@ watch mode; run it after the simulation has finished:
    :start-after: BEGIN-PICONGPU-UPLOAD-OUTPUT
    :end-before: END-PICONGPU-UPLOAD-OUTPUT
 
+* By default the output is published to every archive target whose
+  ``content`` includes ``"output"``. Repeatable ``--archive NAME`` flags
+  restrict the invocation to the named targets; an unknown or disabled name is
+  rejected (exit code 2) with the list of selectable target names.
 * The run UUID is read from the organised run directory's metadata
   (``<run_dir>/input/metadata/pypicongpu_runner.json``).
 * The payload is the complete organised run directory, uploaded under
@@ -560,49 +590,55 @@ watch mode; run it after the simulation has finished:
   recursed. Dangling links, symlink cycles, unreadable entries and special
   files (FIFO/socket/device) are rejected with a clear error. Hardlinks and
   sparse files count their logical ``st_size`` per included path.
-* Excludes are repeatable ``--exclude PATTERN`` flags or the
-  ``shared_repo_output_exclude`` list (fnmatch, case-sensitive, ``*`` crosses
-  ``/``, matching directories are pruned; leading ``/`` and ``..`` are
-  rejected; the CLI list replaces the configured list). No ``--include`` is
-  provided.
+* Each selected target gets its own upload plan from its own ``exclude``,
+  ``max_total_size``, ``max_file_size`` and ``max_files`` settings, so
+  different targets can select different payload trees and produce different
+  manifests. The global CLI flags ``--max-total-size``, ``--max-file-size``,
+  ``--max-files`` and repeatable ``--exclude PATTERN`` override those values
+  for all selected targets for that invocation (``--exclude`` replaces each
+  target's configured list when given). Excludes use fnmatch, are
+  case-sensitive, ``*`` crosses ``/``, matching directories are pruned;
+  leading ``/`` and ``..`` are rejected. No ``--include`` is provided.
 * The size policy defaults are 10 GB total, 3 GB per file and 20,000 entries
-  (``--max-total-size``, ``--max-file-size``, ``--max-files`` accept bytes,
-  decimal units such as ``500MB``, binary units such as ``4GiB`` and single
-  letters K/M/G/T; config keys are
-  ``shared_repo_output_max_total_size``, ``shared_repo_output_max_file_size``
-  and ``shared_repo_output_max_files``; precedence is CLI > rc_params >
-  defaults). A warning is logged at 80% of a limit; there are no prompts.
-  All size-policy violations are collected and reported with the largest
-  offenders and tuning hints.
+  per target (``max_total_size``, ``max_file_size``, ``max_files`` in the
+  target or the global CLI flags). A warning is logged at 80% of a limit;
+  there are no prompts. All size-policy violations are collected and reported
+  with the largest offenders and tuning hints.
+* Policy preflight runs for all selected targets before anything is uploaded:
+  if any target is rejected, the diagnostics for every rejected target are
+  printed, the command exits with code 3, and no cache or repository is
+  mutated for any target.
 * ``--skip-oversized`` (CLI-only) skips only per-file violations and keeps the
   total and entry-count limits hard, re-checking them including the generated
   manifest.
 * When the effective exclude list is non-empty or files are skipped, a
-  deterministic ``.picongpu-upload-manifest.json`` is written at the output
-  root containing the effective exclude patterns, excluded relative paths and
-  skipped ``{path, size_bytes, limit_bytes, reason}`` entries; it counts
-  toward the limits, and a payload entry with the same name is a collision
-  error. No manifest is written when there are no excludes and no skips.
-* ``--dry-run`` prints the inventory (selected/excluded/skipped counts and
-  bytes, largest files, extension breakdown) without accessing the shared
-  repository or cache, and exits with 3 if the upload would be rejected.
-* Exit codes are 0 for success/already-published/accepted dry run, 1 for
-  configuration/filesystem/git failures, 2 for argparse/usage errors and 3 for
-  size-policy rejection. Policy rejection happens before any cache path, lock,
-  clone, fetch or repository mutation.
-* ``shared_repo`` and ``shared_repo_branch`` (``main`` by default) come from
-  the runtime configuration, as do the cache location
-  (``shared_repo_cache``), the annex remote/jobs settings and the output size
-  policy keys; ``--repository``, ``--branch`` and ``--cache`` override them for
-  a single invocation. The cache/lock/retry, origin, clean and
-  credential-redaction rules are the same as for setup publishing.
+  deterministic ``.picongpu-upload-manifest.json`` is written at each
+  target's ``runs/<run_uuid>/output/`` root containing the effective exclude
+  patterns, excluded relative paths and skipped
+  ``{path, size_bytes, limit_bytes, reason}`` entries; it counts toward the
+  limits, and a payload entry with the same name is a collision error. No
+  manifest is written when there are no excludes and no skips.
+* ``--dry-run`` prints a per-target inventory (selected/excluded/skipped counts
+  and bytes, largest files, extension breakdown) without accessing any archive
+  repository or cache, and exits with 3 if any selected target would reject.
+* Exit codes are 0 when all selected targets are published/already published
+  (and for an accepted dry run), 1 for configuration/filesystem/git failures
+  or any required target failure, 2 for argparse/usage errors (including an
+  unknown or disabled ``--archive`` selection) and 3 for size-policy
+  rejection. Policy rejection happens before any cache path, lock, clone,
+  fetch or repository mutation. Failed ``required = false`` targets are logged
+  as warnings and do not make the command exit nonzero.
+* ``repository``, ``branch``, ``cache``, the annex remote/jobs settings and
+  the output size policy keys come per target from the ``archive``
+  configuration; the cache/lock/retry, origin, clean and credential-redaction
+  rules are the same as for setup publishing.
 * Text payloads use the plain git publisher; binary payloads use the
   git-annex route and its prerequisites described above (annex-enabled
   dataset, ``git-annex`` on ``PATH``, configured special remote, credentials
   in the environment for S3). Re-uploading identical content is idempotent and
   reports that the output is already published; changed content for the same
   run UUID is refused as a conflict. Errors fail the command with a nonzero
-  exit status.
+  exit status for required targets.
 
 Setting Up a System Without a Preset
 ------------------------------------

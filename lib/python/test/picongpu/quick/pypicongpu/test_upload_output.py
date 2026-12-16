@@ -11,6 +11,7 @@ upload-output`` CLI subcommand.
 """
 
 import json
+import logging
 import re
 import os
 import shutil
@@ -20,6 +21,7 @@ from unittest.mock import patch
 import pytest
 
 from picongpu import cli
+from picongpu.pypicongpu import archive_config
 from picongpu.pypicongpu import shared_repo
 from picongpu.pypicongpu import upload_output as upload_output_module
 from picongpu.pypicongpu import upload_policy
@@ -90,10 +92,17 @@ def _make_full_run(tmp_path, *, run_uuid="run-uuid-1", with_link_script=True):
     return run_dir
 
 
-def _rc_params(shared, cache, **overrides):
+def _target(repository, cache=None, **overrides):
+    target = {"type": "git", "repository": str(repository)}
+    if cache is not None:
+        target["cache"] = str(cache)
+    target.update(overrides)
+    return target
+
+
+def _rc_params(targets, **overrides):
     values = {
-        "shared_repo": str(shared),
-        "shared_repo_cache": str(cache),
+        "archive": targets,
         "author": "A",
         "email": "a@b",
     }
@@ -174,18 +183,25 @@ def test_parse_size_rejects_invalid(text):
         upload_policy.parse_size(text)
 
 
-def test_resolve_upload_options_precedence_and_excludes(tmp_path):
-    config = {
-        "shared_repo": "/repo",
-        "shared_repo_branch": "trunk",
-        "shared_repo_output_max_total_size": "2GB",
-        "shared_repo_output_max_file_size": "1GiB",
-        "shared_repo_output_max_files": 123,
-        "shared_repo_output_exclude": [".cwl_cache", "*.tmp"],
-        "shared_repo_annex_remote": "custom",
-        "shared_repo_annex_jobs": 4,
-    }
-    options = upload_output_module.resolve_upload_options(config)
+def test_resolve_upload_options_per_target_and_cli_overrides(tmp_path):
+    target = archive_config.parse_archive_targets(
+        {
+            "archive": {
+                "type": "git",
+                "repository": "/repo",
+                "branch": "trunk",
+                "max_total_size": "2GB",
+                "max_file_size": "1GiB",
+                "max_files": 123,
+                "exclude": [".cwl_cache", "*.tmp"],
+                "annex_remote": "custom",
+                "annex_jobs": 4,
+            }
+        }
+    )[0]
+    options = upload_output_module.resolve_upload_options(target)
+    assert options.name == "archive"
+    assert options.required is True
     assert options.repository == "/repo"
     assert options.branch == "trunk"
     assert options.limits.max_total_size == 2_000_000_000
@@ -196,38 +212,24 @@ def test_resolve_upload_options_precedence_and_excludes(tmp_path):
     assert options.annex_jobs == 4
 
     overridden = upload_output_module.resolve_upload_options(
-        config,
+        target,
         max_total_size="500MB",
         max_file_size=1024,
         max_files=7,
         exclude=["*.log"],
-        repository="/other",
-        branch="other",
     )
-    assert overridden.repository == "/other"
-    assert overridden.branch == "other"
+    assert overridden.repository == "/repo"
+    assert overridden.branch == "trunk"
     assert overridden.limits.max_total_size == 500_000_000
     assert overridden.limits.max_file_size == 1024
     assert overridden.limits.max_files == 7
     assert overridden.exclude == ("*.log",)
 
 
-@pytest.mark.parametrize(
-    ("key", "value", "match"),
-    [
-        ("shared_repo_output_max_total_size", "nope", "shared_repo_output_max_total_size"),
-        ("shared_repo_output_max_file_size", 0, "shared_repo_output_max_file_size"),
-        ("shared_repo_output_max_files", "many", "shared_repo_output_max_files"),
-        ("shared_repo_output_exclude", "not-a-list", "shared_repo_output_exclude"),
-        ("shared_repo_output_exclude", ["/abs"], "shared_repo_output_exclude"),
-        ("shared_repo_output_exclude", ["../escape"], "shared_repo_output_exclude"),
-        ("shared_repo_annex_remote", "", "shared_repo_annex_remote"),
-        ("shared_repo_annex_jobs", 0, "shared_repo_annex_jobs"),
-    ],
-)
-def test_invalid_config_names_key(key, value, match):
-    with pytest.raises(upload_output_module.UploadOutputError, match=match):
-        upload_output_module.resolve_upload_options({key: value})
+def test_invalid_archive_config_names_key(tmp_path):
+    with patch.object(upload_output_module, "rc_params", _rc_params(_target("/unused", max_files="many"))):
+        with pytest.raises(archive_config.ArchiveConfigError, match="max_files"):
+            upload_output_module.upload_output(_make_full_run(tmp_path))
 
 
 def test_cli_invalid_values_exit_2(tmp_path, capsys):
@@ -247,10 +249,12 @@ def test_cli_invalid_values_exit_2(tmp_path, capsys):
 def test_invalid_config_cli_exit_1_and_names_key(tmp_path, capsys):
     run_dir = _make_full_run(tmp_path)
     with patch.object(
-        upload_output_module, "rc_params", _rc_params("/unused", tmp_path / "cache", shared_repo_output_max_files=0)
+        upload_output_module,
+        "rc_params",
+        _rc_params(_target("/unused", tmp_path / "cache", max_files=0)),
     ):
         assert cli.main(["upload-output", str(run_dir), "--dry-run"]) == 1
-    assert "shared_repo_output_max_files" in capsys.readouterr().err
+    assert "max_files" in capsys.readouterr().err
 
 
 def test_plan_counts_hardlinks_and_sparse_logical_sizes_and_dereferences_symlinks(tmp_path):
@@ -419,8 +423,9 @@ def test_upload_output_publishes_full_run_dir(tmp_path):
     cache = tmp_path / "cache"
     run_dir = _make_full_run(tmp_path, run_uuid="abc123")
 
-    with patch.object(upload_output_module, "rc_params", _rc_params(shared, cache)):
-        assert upload_output_module.upload_output(run_dir)
+    with patch.object(upload_output_module, "rc_params", _rc_params(_target(shared, cache))):
+        results = upload_output_module.upload_output(run_dir)
+    assert results["archive"].published
 
     entries = _tree_entries(shared, "runs/abc123/output")
     assert "input/metadata/pypicongpu_runner.json" in entries
@@ -450,8 +455,9 @@ def test_upload_output_dereferences_symlinks_at_link_path(tmp_path):
     (run_dir / "outside-link.txt").symlink_to(outside)
     (run_dir / "internal-link.txt").symlink_to("input/param.txt")
 
-    with patch.object(upload_output_module, "rc_params", _rc_params(shared, cache)):
-        assert upload_output_module.upload_output(run_dir)
+    with patch.object(upload_output_module, "rc_params", _rc_params(_target(shared, cache))):
+        results = upload_output_module.upload_output(run_dir)
+    assert results["archive"].published
 
     entries = _tree_entries(shared, "runs/sym123/output")
     assert entries["simOutput/output/data.txt"][0] == "100644"
@@ -471,9 +477,10 @@ def test_upload_output_excludes_and_manifest(tmp_path):
     with patch.object(
         upload_output_module,
         "rc_params",
-        _rc_params(shared, cache, shared_repo_output_exclude=[".cwl_cache"]),
+        _rc_params(_target(shared, cache, exclude=[".cwl_cache"])),
     ):
-        assert upload_output_module.upload_output(run_dir, exclude=[".cwl_cache", "*.tmp"])
+        results = upload_output_module.upload_output(run_dir, exclude=[".cwl_cache", "*.tmp"])
+    assert results["archive"].published
 
     entries = _tree_entries(shared, "runs/exc123/output")
     assert ".cwl_cache" not in {path.split("/")[0] for path in entries}
@@ -492,25 +499,21 @@ def test_upload_output_skip_oversized_writes_manifest(tmp_path):
     run_dir = _make_full_run(tmp_path, run_uuid="skip123")
     (run_dir / "large.dat").write_bytes(b"\x00\x01" * 100)
 
-    with patch.object(upload_output_module, "rc_params", _rc_params(shared, cache)):
-        assert (
-            upload_output_module.upload_output(
-                run_dir,
-                max_file_size=100,
-                skip_oversized=True,
-                exclude=[".cwl_cache"],
-            )
-            is True
+    with patch.object(upload_output_module, "rc_params", _rc_params(_target(shared, cache))):
+        first = upload_output_module.upload_output(
+            run_dir,
+            max_file_size=100,
+            skip_oversized=True,
+            exclude=[".cwl_cache"],
         )
-        assert (
-            upload_output_module.upload_output(
-                run_dir,
-                max_file_size=100,
-                skip_oversized=True,
-                exclude=[".cwl_cache"],
-            )
-            is False
+        second = upload_output_module.upload_output(
+            run_dir,
+            max_file_size=100,
+            skip_oversized=True,
+            exclude=[".cwl_cache"],
         )
+    assert first["archive"].published
+    assert second["archive"].status == "already-published"
 
     entries = _tree_entries(shared, "runs/skip123/output")
     assert "large.dat" not in entries
@@ -521,11 +524,33 @@ def test_upload_output_skip_oversized_writes_manifest(tmp_path):
     ]
 
 
-def test_upload_output_requires_shared_repo(tmp_path):
+def test_upload_output_requires_archive_target(tmp_path):
     run_dir = _make_full_run(tmp_path)
     with patch.object(upload_output_module, "rc_params", {"author": "A", "email": "a@b"}):
-        with pytest.raises(upload_output_module.UploadOutputError, match="shared_repo"):
+        with pytest.raises(upload_output_module.UploadOutputError, match="archive"):
             upload_output_module.upload_output(run_dir)
+
+
+def test_upload_output_rejects_legacy_shared_repo_config(tmp_path):
+    run_dir = _make_full_run(tmp_path)
+    with patch.object(
+        upload_output_module,
+        "rc_params",
+        {"shared_repo": "/repo", "shared_repo_cache": "/cache"},
+    ):
+        with pytest.raises(archive_config.ArchiveConfigError, match="archive") as error:
+            upload_output_module.upload_output(run_dir)
+    assert "shared_repo" in str(error.value)
+
+
+def test_upload_output_requires_output_content_target(tmp_path):
+    run_dir = _make_full_run(tmp_path)
+    config = _rc_params(_target("/repo", content=["setup"]))
+    with patch.object(upload_output_module, "rc_params", config):
+        with pytest.raises(upload_output_module.UploadOutputError, match="output"):
+            upload_output_module.upload_output(run_dir)
+    with patch.object(upload_output_module, "rc_params", config):
+        assert cli.main(["upload-output", str(run_dir)]) == 1
 
 
 def test_upload_output_is_idempotent_and_conflicts(tmp_path):
@@ -533,26 +558,31 @@ def test_upload_output_is_idempotent_and_conflicts(tmp_path):
     cache = tmp_path / "cache"
     run_dir = _make_full_run(tmp_path, run_uuid="abc123")
 
-    with patch.object(upload_output_module, "rc_params", _rc_params(shared, cache)):
-        assert upload_output_module.upload_output(run_dir) is True
+    with patch.object(upload_output_module, "rc_params", _rc_params(_target(shared, cache))):
+        first = upload_output_module.upload_output(run_dir)
         count = _git("rev-list", "--count", "main", cwd=shared)
-        assert upload_output_module.upload_output(run_dir) is False
+        second = upload_output_module.upload_output(run_dir)
         assert _git("rev-list", "--count", "main", cwd=shared) == count
         (run_dir / "input" / "param.txt").write_text("changed")
         with pytest.raises(shared_repo.SharedRepoError, match="different content"):
             upload_output_module.upload_output(run_dir)
+    assert first["archive"].published
+    assert second["archive"].status == "already-published"
     assert _git("rev-list", "--count", "main", cwd=shared) == count
 
 
-def test_upload_output_repository_override_works_without_configured_repo(tmp_path):
+def test_upload_output_uses_target_branch_and_cache(tmp_path):
     shared = _make_repository(tmp_path)
+    _git("branch", "trunk", "main", cwd=shared)
     cache = tmp_path / "cache"
     run_dir = _make_full_run(tmp_path, run_uuid="override")
 
-    with patch.object(upload_output_module, "rc_params", {"author": "A", "email": "a@b"}):
-        assert upload_output_module.upload_output(run_dir, repository=shared, branch="main", cache_dir=cache)
+    config = _rc_params(_target(shared, cache, branch="trunk"))
+    with patch.object(upload_output_module, "rc_params", config):
+        results = upload_output_module.upload_output(run_dir)
+    assert results["archive"].published
 
-    assert _git("show", "main:runs/override/output/input/param.txt", cwd=shared) == "input payload"
+    assert _git("show", "trunk:runs/override/output/input/param.txt", cwd=shared) == "input payload"
 
 
 # --- CLI, dry run and policy rejection -------------------------------------
@@ -563,7 +593,7 @@ def test_cli_upload_output_publishes_and_reports_idempotency(tmp_path, capsys):
     cache = tmp_path / "cache"
     run_dir = _make_full_run(tmp_path, run_uuid="cli123")
 
-    with patch.object(upload_output_module, "rc_params", _rc_params(shared, cache)):
+    with patch.object(upload_output_module, "rc_params", _rc_params(_target(shared, cache))):
         assert cli.main(["upload-output", str(run_dir)]) == 0
         assert "Published" in capsys.readouterr().out
         assert _git("show", "main:runs/cli123/output/input/param.txt", cwd=shared) == "input payload"
@@ -574,51 +604,45 @@ def test_cli_upload_output_publishes_and_reports_idempotency(tmp_path, capsys):
         assert _git("rev-list", "--count", "main", cwd=shared) == count
 
 
-def test_cli_upload_output_overrides_configuration(tmp_path, capsys):
+def test_cli_upload_output_uses_configured_branch_and_cache(tmp_path, capsys):
     shared = _make_repository(tmp_path)
     _git("branch", "trunk", "main", cwd=shared)
     initial_main = _git("rev-parse", "main", cwd=shared)
     cache = tmp_path / "cache"
     run_dir = _make_full_run(tmp_path, run_uuid="override123")
 
-    with patch.object(upload_output_module, "rc_params", {"author": "A", "email": "a@b"}):
-        assert (
-            cli.main(
-                [
-                    "upload-output",
-                    str(run_dir),
-                    "--repository",
-                    str(shared),
-                    "--branch",
-                    "trunk",
-                    "--cache",
-                    str(cache),
-                ]
-            )
-            == 0
-        )
+    config = _rc_params(_target(shared, cache, branch="trunk"))
+    with patch.object(upload_output_module, "rc_params", config):
+        assert cli.main(["upload-output", str(run_dir)]) == 0
         assert "Published" in capsys.readouterr().out
 
     assert _git("show", "trunk:runs/override123/output/input/param.txt", cwd=shared) == "input payload"
     assert _git("rev-parse", "main", cwd=shared) == initial_main
 
 
+def test_cli_removed_single_target_override_flags_are_rejected(tmp_path):
+    for flag in ("--repository", "--branch", "--cache"):
+        with pytest.raises(SystemExit) as error:
+            cli.main(["upload-output", str(tmp_path / "run"), flag, "value"])
+        assert error.value.code == 2
+
+
 def test_cli_upload_output_errors_are_exit_1_with_stderr(tmp_path, capsys):
     run_dir = _make_full_run(tmp_path)
     with patch.object(upload_output_module, "rc_params", {"author": "A", "email": "a@b"}):
         assert cli.main(["upload-output", str(run_dir)]) == 1
-    assert "shared_repo" in capsys.readouterr().err
+    assert "archive" in capsys.readouterr().err
 
     shared = _make_repository(tmp_path / "repo")
     cache = tmp_path / "cache"
     empty_run = _make_run_dir(tmp_path / "no-uuid-run", with_metadata=False)
-    with patch.object(upload_output_module, "rc_params", _rc_params(shared, cache)):
+    with patch.object(upload_output_module, "rc_params", _rc_params(_target(shared, cache))):
         assert cli.main(["upload-output", str(empty_run)]) == 1
     assert "metadata" in capsys.readouterr().err
 
     dangling_run = _make_full_run(tmp_path / "dangling")
     (dangling_run / "broken").symlink_to(tmp_path / "nowhere")
-    with patch.object(upload_output_module, "rc_params", _rc_params(shared, cache)):
+    with patch.object(upload_output_module, "rc_params", _rc_params(_target(shared, cache))):
         assert cli.main(["upload-output", str(dangling_run)]) == 1
     assert "dangling" in capsys.readouterr().err
 
@@ -628,7 +652,7 @@ def test_cli_upload_output_conflict_is_nonzero_with_stderr(tmp_path, capsys):
     cache = tmp_path / "cache"
     run_dir = _make_full_run(tmp_path, run_uuid="conflict123")
 
-    with patch.object(upload_output_module, "rc_params", _rc_params(shared, cache)):
+    with patch.object(upload_output_module, "rc_params", _rc_params(_target(shared, cache))):
         assert cli.main(["upload-output", str(run_dir)]) == 0
         capsys.readouterr()
         (run_dir / "input" / "param.txt").write_text("changed")
@@ -648,7 +672,8 @@ def test_cli_dry_run_inventory_and_no_repo_access(tmp_path, capsys, monkeypatch)
     monkeypatch.setattr(shared_repo, "_cache_path", forbidden)
     monkeypatch.setattr(shared_repo, "_publish_locked", forbidden)
 
-    with patch.object(upload_output_module, "rc_params", {"author": "A", "email": "a@b"}):
+    config = _rc_params(_target(tmp_path / "missing.git"))
+    with patch.object(upload_output_module, "rc_params", config):
         assert (
             cli.main(
                 [
@@ -679,15 +704,17 @@ def test_cli_policy_rejection_exit_3_before_repo_mutation(tmp_path, capsys):
     cache = tmp_path / "cache"
     shared = tmp_path / "missing.git"
 
+    config = _rc_params(_target(shared, cache))
     # dry run returns 3 and still prints the inventory
-    assert cli.main(["upload-output", str(run_dir), "--dry-run", "--max-file-size", "10", "--max-files", "1"]) == 3
+    with patch.object(upload_output_module, "rc_params", config):
+        assert cli.main(["upload-output", str(run_dir), "--dry-run", "--max-file-size", "10", "--max-files", "1"]) == 3
     captured = capsys.readouterr()
     assert "Selected:" in captured.out
     assert "too-big.bin" in captured.err
     assert "would be rejected" in captured.err
 
     # actual upload rejects before creating a cache path/lock or touching the repository
-    with patch.object(upload_output_module, "rc_params", _rc_params(shared, cache)):
+    with patch.object(upload_output_module, "rc_params", config):
         assert cli.main(["upload-output", str(run_dir), "--max-file-size", "10"]) == 3
     assert "too-big.bin" in capsys.readouterr().err
     assert not cache.exists()
@@ -700,7 +727,7 @@ def test_cli_config_exclude_used_and_cli_replaces_it(tmp_path, capsys):
     cache = tmp_path / "cache"
     run_dir = _make_full_run(tmp_path, run_uuid="cfgexclude")
     (run_dir / "keep.log").write_text("log\n")
-    config = _rc_params(shared, cache, shared_repo_output_exclude=["input"])
+    config = _rc_params(_target(shared, cache, exclude=["input"]))
     with patch.object(upload_output_module, "rc_params", config):
         assert cli.main(["upload-output", str(run_dir)]) == 0
     entries = _tree_entries(shared, "runs/cfgexclude/output")
@@ -714,6 +741,257 @@ def test_cli_config_exclude_used_and_cli_replaces_it(tmp_path, capsys):
     entries2 = _tree_entries(shared, "runs/cfgexclude2/output")
     assert "input/param.txt" in entries2
     assert "drop.log" not in entries2
+
+
+# --- multi-target configuration and selection ------------------------------
+
+
+def _multi_target_config(shared_a, shared_b, cache_a, cache_b, **extra):
+    return _rc_params(
+        [
+            _target(shared_a, cache_a, name="primary"),
+            _target(shared_b, cache_b, name="mirror"),
+        ],
+        **extra,
+    )
+
+
+def test_upload_output_multiple_targets_per_target_plans_and_manifests(tmp_path):
+    shared_a = _make_repository(tmp_path / "a")
+    shared_b = _make_repository(tmp_path / "b")
+    shared_setup = _make_repository(tmp_path / "setup")
+    setup_head = _git("rev-parse", "main", cwd=shared_setup)
+    cache_a = tmp_path / "cache-a"
+    cache_b = tmp_path / "cache-b"
+    run_dir = _make_full_run(tmp_path, run_uuid="multi1")
+    (run_dir / "scratch.tmp").write_text("scratch\n")
+
+    config = _rc_params(
+        [
+            _target(shared_a, cache_a, name="primary", exclude=[".cwl_cache"]),
+            _target(shared_b, cache_b, name="mirror", exclude=["*.tmp"]),
+            _target(shared_setup, tmp_path / "cache-setup", name="setup-only", content=["setup"]),
+        ]
+    )
+    with patch.object(upload_output_module, "rc_params", config):
+        results = upload_output_module.upload_output(run_dir)
+
+    assert set(results) == {"primary", "mirror"}
+    assert all(result.published for result in results.values())
+
+    entries_a = _tree_entries(shared_a, "runs/multi1/output")
+    assert ".cwl_cache" not in {path.split("/")[0] for path in entries_a}
+    assert "scratch.tmp" in entries_a
+    manifest_a = json.loads(_git("show", f"main:runs/multi1/output/{upload_policy.MANIFEST_NAME}", cwd=shared_a))
+    assert manifest_a["exclude_patterns"] == [".cwl_cache"]
+    assert manifest_a["excluded_paths"] == [".cwl_cache"]
+
+    entries_b = _tree_entries(shared_b, "runs/multi1/output")
+    assert ".cwl_cache" in {path.split("/")[0] for path in entries_b}
+    assert "scratch.tmp" not in entries_b
+    manifest_b = json.loads(_git("show", f"main:runs/multi1/output/{upload_policy.MANIFEST_NAME}", cwd=shared_b))
+    assert manifest_b["exclude_patterns"] == ["*.tmp"]
+    assert manifest_b["excluded_paths"] == ["scratch.tmp"]
+
+    assert _git("rev-parse", "main", cwd=shared_setup) == setup_head
+
+
+def test_cli_upload_output_archive_selection_and_errors(tmp_path, capsys):
+    shared_a = _make_repository(tmp_path / "a")
+    shared_b = _make_repository(tmp_path / "b")
+    cache_a = tmp_path / "cache-a"
+    cache_b = tmp_path / "cache-b"
+    run_dir = _make_full_run(tmp_path, run_uuid="select1")
+    config = _rc_params(
+        [
+            _target(shared_a, cache_a, name="primary"),
+            _target(shared_b, cache_b, name="mirror"),
+            _target(tmp_path / "setup-repo", tmp_path / "cache-setup", name="setup-only", content=["setup"]),
+        ]
+    )
+    initial_a = _git("rev-parse", "main", cwd=shared_a)
+
+    with patch.object(upload_output_module, "rc_params", config):
+        assert cli.main(["upload-output", str(run_dir), "--archive", "mirror"]) == 0
+    out = capsys.readouterr().out
+    assert "mirror" in out and "Published" in out
+    assert _git("rev-parse", "main", cwd=shared_a) == initial_a
+    assert _tree_entries(shared_b, "runs/select1/output")["input/param.txt"][0] == "100644"
+
+    with patch.object(upload_output_module, "rc_params", config):
+        assert cli.main(["upload-output", str(run_dir), "--archive", "nope"]) == 2
+    err = capsys.readouterr().err
+    assert "nope" in err and "primary" in err and "mirror" in err
+    assert "setup-only" not in err
+
+    with patch.object(upload_output_module, "rc_params", config):
+        assert cli.main(["upload-output", str(run_dir), "--archive", "setup-only"]) == 2
+    err = capsys.readouterr().err
+    assert "setup-only" in err and "primary" in err and "mirror" in err
+
+
+def test_upload_output_per_target_limit_rejection_and_cli_override(tmp_path, capsys):
+    shared_a = _make_repository(tmp_path / "a")
+    shared_b = _make_repository(tmp_path / "b")
+    cache_a = tmp_path / "cache-a"
+    cache_b = tmp_path / "cache-b"
+    run_dir = _make_full_run(tmp_path / "run", run_uuid="limit1")
+    (run_dir / "large.bin").write_text("x" * 50)
+    config = _rc_params(
+        [
+            _target(shared_a, cache_a, name="first", max_file_size=1000),
+            _target(shared_b, cache_b, name="second", max_file_size=10),
+        ]
+    )
+    initial_a = _git("rev-parse", "main", cwd=shared_a)
+    initial_b = _git("rev-parse", "main", cwd=shared_b)
+
+    # the second target rejects the large file; preflight rejects everything
+    with patch.object(upload_output_module, "rc_params", config):
+        assert cli.main(["upload-output", str(run_dir)]) == 3
+    err = capsys.readouterr().err
+    assert "first" not in err
+    assert "second" in err and "large.bin" in err and "would be rejected" in err
+    assert _git("rev-parse", "main", cwd=shared_a) == initial_a
+    assert _git("rev-parse", "main", cwd=shared_b) == initial_b
+    assert not cache_a.exists() and not cache_b.exists()
+
+    # a global CLI limit applies to all selected targets
+    with patch.object(upload_output_module, "rc_params", config):
+        assert cli.main(["upload-output", str(run_dir), "--max-file-size", "1000"]) == 0
+    assert _git("rev-parse", "main", cwd=shared_a) != initial_a
+    assert _git("rev-parse", "main", cwd=shared_b) != initial_b
+    assert "large.bin" in _tree_entries(shared_a, "runs/limit1/output")
+    assert "large.bin" in _tree_entries(shared_b, "runs/limit1/output")
+
+
+def test_cli_exclude_override_replaces_each_target_list(tmp_path, capsys):
+    shared_a = _make_repository(tmp_path / "a")
+    shared_b = _make_repository(tmp_path / "b")
+    cache_a = tmp_path / "cache-a"
+    cache_b = tmp_path / "cache-b"
+    run_dir = _make_full_run(tmp_path, run_uuid="exclude-multi")
+    (run_dir / "scratch.tmp").write_text("scratch\n")
+    config = _rc_params(
+        [
+            _target(shared_a, cache_a, name="first", exclude=[".cwl_cache"]),
+            _target(shared_b, cache_b, name="second", exclude=["*.tmp"]),
+        ]
+    )
+
+    with patch.object(upload_output_module, "rc_params", config):
+        assert cli.main(["upload-output", str(run_dir), "--exclude", "input"]) == 0
+
+    for shared in (shared_a, shared_b):
+        entries = _tree_entries(shared, "runs/exclude-multi/output")
+        assert not any(path.startswith("input/") for path in entries)
+        assert ".cwl_cache" in {path.split("/")[0] for path in entries}
+        assert "scratch.tmp" in entries
+        manifest = json.loads(_git("show", f"main:runs/exclude-multi/output/{upload_policy.MANIFEST_NAME}", cwd=shared))
+        assert manifest["exclude_patterns"] == ["input"]
+        assert manifest["excluded_paths"] == ["input"]
+
+
+def test_upload_output_preflight_collects_all_rejections(tmp_path, capsys):
+    shared_a = _make_repository(tmp_path / "a")
+    shared_b = _make_repository(tmp_path / "b")
+    cache_a = tmp_path / "cache-a"
+    cache_b = tmp_path / "cache-b"
+    run_dir = _make_full_run(tmp_path, run_uuid="reject-all")
+    (run_dir / "too-big.bin").write_bytes(b"\x00" * 50)
+    config = _rc_params(
+        [
+            _target(shared_a, cache_a, name="first", max_file_size=5),
+            _target(shared_b, cache_b, name="second", max_file_size=6),
+        ]
+    )
+    initial_a = _git("rev-parse", "main", cwd=shared_a)
+    initial_b = _git("rev-parse", "main", cwd=shared_b)
+
+    with patch.object(upload_output_module, "rc_params", config):
+        assert cli.main(["upload-output", str(run_dir)]) == 3
+    captured = capsys.readouterr()
+    assert "first" in captured.err and "second" in captured.err
+    assert captured.err.count("would be rejected") == 2
+    assert _git("rev-parse", "main", cwd=shared_a) == initial_a
+    assert _git("rev-parse", "main", cwd=shared_b) == initial_b
+    assert not cache_a.exists() and not cache_b.exists()
+
+
+def test_upload_output_optional_target_failure_is_warning(tmp_path, capsys, caplog):
+    shared = _make_repository(tmp_path / "good")
+    config = _rc_params(
+        [
+            _target(tmp_path / "missing.git", tmp_path / "cache-bad", name="optional-bad", required=False),
+            _target(shared, tmp_path / "cache-good", name="required-good"),
+        ]
+    )
+    run_dir = _make_full_run(tmp_path / "run", run_uuid="optional1")
+
+    with caplog.at_level(logging.WARNING):
+        with patch.object(upload_output_module, "rc_params", config):
+            assert cli.main(["upload-output", str(run_dir)]) == 0
+    assert "optional-bad" in caplog.text
+    assert "required-good" in capsys.readouterr().out
+    assert _git("show", "main:runs/optional1/output/input/param.txt", cwd=shared) == "input payload"
+
+
+def test_upload_output_required_failure_exits_nonzero(tmp_path, capsys):
+    shared = _make_repository(tmp_path / "good")
+    config = _rc_params(
+        [
+            _target(shared, tmp_path / "cache-good", name="optional-good", required=False),
+            _target(tmp_path / "missing.git", tmp_path / "cache-bad", name="required-bad"),
+        ]
+    )
+    run_dir = _make_full_run(tmp_path / "run", run_uuid="required1")
+
+    with patch.object(upload_output_module, "rc_params", config):
+        assert cli.main(["upload-output", str(run_dir)]) == 1
+    err = capsys.readouterr().err
+    assert "required-bad" in err
+    # the optional target before the required one was already published
+    assert _git("show", "main:runs/required1/output/input/param.txt", cwd=shared) == "input payload"
+
+
+def test_cli_dry_run_per_target_inventory_and_rejection(tmp_path, capsys, monkeypatch):
+    run_dir = _make_full_run(tmp_path / "run", run_uuid="dry-multi")
+    (run_dir / "large.log").write_text("L" * 50)
+    (run_dir / "scratch.tmp").write_text("tmp\n")
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("dry run must not access the repository or cache")
+
+    monkeypatch.setattr(shared_repo, "_cache_path", forbidden)
+    monkeypatch.setattr(shared_repo, "_publish_locked", forbidden)
+
+    config = _rc_params(
+        [
+            _target(tmp_path / "missing-a", tmp_path / "cache-a", name="first", max_file_size=20),
+            _target(tmp_path / "missing-b", tmp_path / "cache-b", name="second", max_file_size=1000),
+        ]
+    )
+    with patch.object(upload_output_module, "rc_params", config):
+        assert cli.main(["upload-output", str(run_dir), "--dry-run"]) == 3
+    captured = capsys.readouterr()
+    assert "Archive target 'first'" in captured.out
+    assert "Archive target 'second'" in captured.out
+    assert captured.out.count("Selected:") == 2
+    assert "first" in captured.err and "would be rejected" in captured.err
+    assert "second" not in captured.err
+    assert not (tmp_path / "cache-a").exists() and not (tmp_path / "cache-b").exists()
+
+    accepting = _rc_params(
+        [
+            _target(tmp_path / "missing-a", tmp_path / "cache-a", name="first", max_file_size=1000),
+            _target(tmp_path / "missing-b", tmp_path / "cache-b", name="second", max_file_size=1000),
+        ]
+    )
+    with patch.object(upload_output_module, "rc_params", accepting):
+        assert cli.main(["upload-output", str(run_dir), "--dry-run"]) == 0
+    captured = capsys.readouterr()
+    assert "Archive target 'first'" in captured.out
+    assert "Archive target 'second'" in captured.out
 
 
 # --- annex route integration -----------------------------------------------
@@ -1071,3 +1349,47 @@ def test_annex_missing_remote_prerequisite_refuses(tmp_path):
 
 def test_public_api_does_not_require_datalad():
     assert upload_output_module.upload_output is not None
+
+
+@requires_annex
+def test_upload_output_multi_target_with_plain_and_annex_target(tmp_path):
+    plain_shared = _make_repository(tmp_path / "plain")
+    annex_shared, remote_dir, uuid = _make_annex_repository(tmp_path / "annex")
+    cache_plain = tmp_path / "cache-plain"
+    cache_annex = tmp_path / "cache-annex"
+    _preconfigure_annex_cache(annex_shared, cache_annex, remote_dir, uuid)
+    initial_annex = _git("rev-parse", "git-annex", cwd=annex_shared)
+
+    run_dir = _make_full_run(tmp_path / "run", run_uuid="annex-multi")
+    (run_dir / "data.bin").write_bytes(b"\x00\x01binary payload")
+    config = _rc_params(
+        [
+            _target(
+                plain_shared,
+                cache_plain,
+                name="plain",
+                exclude=[".cwl_cache", "*.bin"],
+            ),
+            _target(
+                annex_shared,
+                cache_annex,
+                name="annex",
+                exclude=[".cwl_cache"],
+                annex_remote="s3",
+                annex_jobs=2,
+            ),
+        ]
+    )
+    with patch.object(upload_output_module, "rc_params", config):
+        results = upload_output_module.upload_output(run_dir)
+
+    assert set(results) == {"plain", "annex"}
+    assert all(result.published for result in results.values())
+
+    plain_entries = _tree_entries(plain_shared, "runs/annex-multi/output")
+    assert "data.bin" not in plain_entries
+    assert "input/param.txt" in plain_entries
+    annex_entries = _tree_entries(annex_shared, "runs/annex-multi/output")
+    assert annex_entries["data.bin"][0] == "120000"
+    assert annex_entries["input/param.txt"][0] == "100644"
+    assert _git("rev-parse", "git-annex", cwd=annex_shared) != initial_annex

@@ -15,6 +15,7 @@ from os import chmod
 from pathlib import Path
 from shutil import copy2, copytree
 from typing import Annotated, Sequence
+from uuid import uuid4
 
 from cwltool.context import RuntimeContext
 from cwltool.factory import Factory as WorkflowFactory
@@ -33,6 +34,7 @@ from rocrate.rocrate import ROCrate
 from picongpu import core, rc_params
 from picongpu.templates import path as tpath
 
+from .archive_config import redact_archive_repositories
 from .rendering import Renderer
 from .simulation import Simulation
 from .util import alt
@@ -267,6 +269,7 @@ class Runner(BaseModel):
     run_dir: Annotated[Path, AfterValidator(Path.absolute)] = Field(
         default_factory=lambda: Path(get_tmpdir_with_name("run")).absolute()
     )
+    run_uuid: str = Field(default_factory=lambda: uuid4().hex)
     sim: Annotated[Simulation, BeforeValidator(lambda s: alt(lambda: s.get_as_pypicongpu(), s))]
 
     def _log_dirs(self):
@@ -501,7 +504,9 @@ class Runner(BaseModel):
         self.cwl_cachedir.mkdir(parents=True, exist_ok=True)
 
         self.store_metadata(self.model_dump(mode="json"), filename="pypicongpu_runner.json")
-        self.store_metadata(rc_params.model_dump(mode="json"), filename="rc_params.json")
+        rc_metadata = rc_params.model_dump(mode="json")
+        redact_archive_repositories(rc_metadata)
+        self.store_metadata(rc_metadata, filename="rc_params.json")
 
         self._write_rocrate()
 

@@ -1,8 +1,3 @@
-# /// script
-# dependencies = [
-#   "picongpu"
-# ]
-# ///
 """
 This file is part of PIConGPU.
 Copyright 2026 PIConGPU contributors
@@ -38,7 +33,7 @@ __all__ = ["main"]
 _NON_REQUIRED_KEYS = {parameter.rc_key for parameter in PROFILE_PARAMETERS if not parameter.is_required}
 
 _DESC = (
-    "picrc-builder -- interactive .picongpurc.toml configuration builder\n"
+    "picongpu config build -- interactive .picongpurc.toml configuration builder\n"
     "\n"
     "Guides you through creating or completing a PIConGPU configuration file."
     " If a path to an existing .picongpurc.toml is given, the tool loads it"
@@ -321,7 +316,7 @@ def write_output(output, path):
 
 
 def main(argv=None):
-    """Entry point for the picrc-builder CLI.
+    """Entry point for the ``picongpu config build`` subcommand.
 
     Runs the interactive builder and aborts cleanly on Ctrl-C: all prompts go
     through ``_ask`` (``unsafe_ask``), which lets ``KeyboardInterrupt`` reach
@@ -342,7 +337,7 @@ def main(argv=None):
 
 def _run(argv=None):
     parser = argparse.ArgumentParser(
-        prog="picrc-builder",
+        prog="picongpu config build",
         description=_DESC,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -359,7 +354,7 @@ def _run(argv=None):
     target, is_new = resolve_target_path(args.config)
 
     questionary.print(
-        "Welcome to picrc-builder!\n"
+        "Welcome to the PIConGPU configuration builder!\n"
         "This tool helps you create or complete a .picongpurc.toml configuration "
         "file for your PIConGPU simulation setup.\n"
         "You will be asked to fill in any missing values required by your chosen preset.\n"
@@ -454,7 +449,3 @@ def _run(argv=None):
         questionary.print("You can start your simulation now.")
     else:
         questionary.print("Aborted. Nothing was written.")
-
-
-if __name__ == "__main__":
-    main()

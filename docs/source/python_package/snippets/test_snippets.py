@@ -99,6 +99,40 @@ TOML_EXPECTED = {
         "profile_template_content": "echo {{{my_rc_params_value}}}",
         "profile_template_path": "/path/to/my/profile-template",
     },
+    "configuring_environment/rc_params_archive.toml": {
+        "archive": {
+            "type": "git",
+            "repository": "/path/to/shared.git",
+        },
+    },
+    "configuring_environment/rc_params_archive_multi.toml": {
+        "archive": [
+            {
+                "name": "primary",
+                "type": "git",
+                "repository": "/path/to/shared.git",
+                "content": ["setup", "output"],
+                "branch": "main",
+                "cache": "/path/to/cache",
+                "max_total_size": "10GB",
+                "max_file_size": "3GB",
+                "max_files": 20000,
+                "exclude": [".cwl_cache"],
+            },
+            {
+                "name": "public",
+                "type": "git",
+                "repository": "git@example.org:picongpu/output.git",
+                "content": ["output"],
+                "required": False,
+                "annex_remote": "s3",
+                "annex_jobs": 4,
+                "max_file_size": "500MB",
+                "max_files": 5000,
+                "exclude": [".cwl_cache", "*.tmp"],
+            },
+        ],
+    },
     "conquering_new_cluster/picongpurc.toml": {
         "profile_template_path": "/path/to/custom.profile",
         "tbg_submit": "sbatch",
@@ -671,7 +705,7 @@ def test_toml_snippet(snippet, tmp_path):
             "# render the profile as generation would; a missing required\n"
             "# parameter raises here, so this covers the whole minimal config\n"
             f"{render}"
-            "print(json.dumps({key: str(value) for key, value in rc_params.items()}))\n"
+            "print(json.dumps({key: value for key, value in rc_params.items()}, default=str))\n"
             "print(json.dumps({'profile_content_length': rendered}))",
         ],
         cwd=tmp_path,
@@ -684,7 +718,7 @@ def test_toml_snippet(snippet, tmp_path):
 
     applied = json.loads(result.stdout.splitlines()[0])
     for key, value in expected.items():
-        assert applied[key] == str(value), (
+        assert applied.get(key) == value or applied.get(key) == str(value), (
             f"expected rc_params[{key!r}] == {value!r} after loading {snippet.name}, got {applied.get(key)!r}"
         )
     rendered = json.loads(result.stdout.splitlines()[1])

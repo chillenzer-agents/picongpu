@@ -1,0 +1,17 @@
+# Single archive target (the simple case).
+[archive]
+type = "git"
+repository = "/path/to/shared.git"
+
+# Optional per-target settings (defaults shown where applicable):
+# name = "primary"                      # optional for a single target
+# content = ["setup", "output"]         # default: both
+# required = true                       # default: true
+# branch = "main"
+# cache = "/path/to/cache"              # default: XDG cache location
+# annex_remote = "s3"
+# annex_jobs = 4                         # optional; passed as git annex copy -J N
+# max_total_size = "10GB"
+# max_file_size = "3GB"
+# max_files = 20000
+# exclude = []                          # list of fnmatch patterns

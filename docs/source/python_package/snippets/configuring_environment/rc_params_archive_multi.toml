@@ -1,0 +1,25 @@
+# Multiple archive targets: repeat [[archive]] and give every target a unique
+# non-empty name.
+[[archive]]
+name = "primary"
+type = "git"
+repository = "/path/to/shared.git"
+content = ["setup", "output"]
+branch = "main"
+cache = "/path/to/cache"
+max_total_size = "10GB"
+max_file_size = "3GB"
+max_files = 20000
+exclude = [".cwl_cache"]
+
+[[archive]]
+name = "public"
+type = "git"
+repository = "git@example.org:picongpu/output.git"
+content = ["output"]
+required = false
+annex_remote = "s3"
+annex_jobs = 4
+max_file_size = "500MB"
+max_files = 5000
+exclude = [".cwl_cache", "*.tmp"]

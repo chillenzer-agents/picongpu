@@ -55,7 +55,7 @@ from picongpu.picmi.memory_config import MemoryConfig
 from picongpu.picmi.precision_config import PrecisionConfig
 from picongpu.pypicongpu.backgroundfield import BackgroundField as PyPIConGPUBackgroundField
 from picongpu.pypicongpu.output.openpmd_plugin import FieldDump as PyPIConGPUFieldDump
-from picongpu.pypicongpu.output.openpmd_plugin import OpenPMDPlugin
+from picongpu.pypicongpu.output.openpmd_plugin import OpenPMDConfig, OpenPMDPlugin, RangeSpec
 from picongpu.pypicongpu.runner import Runner
 from picongpu.pypicongpu.species.attribute.momentum import Momentum
 from picongpu.pypicongpu.species.attribute.weighting import Weighting
@@ -164,6 +164,16 @@ def _normalise_template_dir(directory: None | PathLike | Iterable[PathLike]) -> 
 
 def handled_via_openpmd(diagnostic):
     return isinstance(diagnostic, (ParticleDump, _FieldDump))
+
+
+def _resolved_openpmd_config(diagnostic) -> OpenPMDConfig:
+    """Return the diagnostic's config with ``file=None`` resolved to ``simData``."""
+    config = diagnostic.openPMD or OpenPMDConfig(file="simData")
+    if config.file is None:
+        # ``file=None`` means "use the consumer default"; normalise early so
+        # equality-based grouping treats it like an explicit ``simData``.
+        config = config.model_copy(update={"file": "simData"})
+    return config
 
 
 def _normalise_interaction(interaction):
@@ -535,6 +545,26 @@ class Simulation(picmistandard.PICMI_Simulation):
 
     def _generate_openpmd_plugins(self, diagnostics, num_steps, default_particle_shape=None):
         diagnostics = list(diagnostics)
+
+        # Group by the (resolved) OpenPMDConfig so E/B/particles sharing one
+        # configuration write into a single openPMD series.  The C++ plugin has a
+        # single range per series, so differing ranges within a group are an error.
+        groups: list[tuple[OpenPMDConfig, RangeSpec, list]] = []
+        for diagnostic in diagnostics:
+            config = _resolved_openpmd_config(diagnostic)
+            cell_range = diagnostic.range if diagnostic.range is not None else RangeSpec()
+            for group_config, group_range, members in groups:
+                if group_config == config:
+                    if group_range != cell_range:
+                        raise ValueError(
+                            "Dumps sharing one openPMD series (same file/ext/infix and backed by one plugin) "
+                            "must also share the same 'range'; move one of them to a different file/ext/infix."
+                        )
+                    members.append(diagnostic)
+                    break
+            else:
+                groups.append((config, cell_range, [diagnostic]))
+
         return [
             OpenPMDPlugin(
                 sources=[
@@ -551,11 +581,12 @@ class Simulation(picmistandard.PICMI_Simulation):
                             else diagnostic.functor.get_as_pypicongpu(mode="DerivedField"),
                         ),
                     )
-                    for diagnostic in filter(lambda x: x.options == options, diagnostics)
+                    for diagnostic in members
                 ],
-                config=options,
+                config=config,
+                range=cell_range,
             )
-            for options in unique(map(lambda x: x.options, diagnostics))
+            for config, cell_range, members in groups
         ]
 
     def _generate_plugins(self, num_steps, default_particle_shape=None):

@@ -153,15 +153,14 @@ def range_filter(particle, range):
 
 
 def generate_range_restricted_particle_dumps(species):
-    options = OpenPMDConfig(
-        file="other_name", ext=".h5", infix="", data_preparation_strategy="doubleBuffer", range=[17, (25, 40), None]
-    )
+    cell_range = RangeSpec(17, (25, 40), None)
+    options = OpenPMDConfig(file="other_name", ext=".h5", infix="", data_preparation_strategy="doubleBuffer")
     return [
-        ParticleDump(species=species[0], options=options),
+        ParticleDump(species=species[0], options=options, range=cell_range),
         ParticleDump(
             species=FilteredSpecies(
                 species=species[0],
-                functor=ParticleFilter(name="rangeFilter", functor=partial(range_filter, range=options.range)),
+                functor=ParticleFilter(name="rangeFilter", functor=partial(range_filter, range=cell_range)),
             ),
             options=OpenPMDConfig(file="filtered"),
         ),
@@ -354,7 +353,7 @@ class TestDiagnostics(TestCase):
             from_checkpoint = sort_particles(
                 apply_range(
                     read_particles(self.result_path / "simOutput" / "checkpoints" / "checkpoint_000000.bp5"),
-                    diag.options.range,
+                    diag.range,
                 )
             ).loc(axis=0)[*diag.species.name.split("_", maxsplit=1)]
             from_diagnostics = sort_particles(load_diagnostic_result(diag, self.result_path))

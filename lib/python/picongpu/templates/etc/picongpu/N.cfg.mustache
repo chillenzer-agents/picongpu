@@ -145,10 +145,21 @@ pypicongpu_output_with_newlines="
           --{{{name}}}_radiation.folderRadPerGPU {{{folder_rad_per_gpu}}}
            {{/rad_per_gpu}}
           --{{{name}}}_radiation.numJobs {{{num_jobs}}}
-          --{{{name}}}_radiation.openPMDSuffix {{{open_pmd_suffix}}}
-          --{{{name}}}_radiation.openPMDCheckpointExtension {{{open_pmd_checkpoint_extension}}}
-          --{{{name}}}_radiation.openPMDConfig {{{open_pmd_config}}}
-          --{{{name}}}_radiation.openPMDCheckpointConfig {{{open_pmd_checkpoint_config}}}
+           {{#openPMDInfix}}
+          --{{{name}}}_radiation.openPMDInfix {{{openPMDInfix}}}
+           {{/openPMDInfix}}
+           {{#openPMDExtension}}
+          --{{{name}}}_radiation.openPMDExtension {{{openPMDExtension}}}
+           {{/openPMDExtension}}
+           {{#openPMDCheckpointExtension}}
+          --{{{name}}}_radiation.openPMDCheckpointExtension {{{openPMDCheckpointExtension}}}
+           {{/openPMDCheckpointExtension}}
+           {{#openPMDConfig}}
+          --{{{name}}}_radiation.openPMDConfig {{{openPMDConfig}}}
+           {{/openPMDConfig}}
+           {{#openPMDCheckpointConfig}}
+          --{{{name}}}_radiation.openPMDCheckpointConfig {{{openPMDCheckpointConfig}}}
+           {{/openPMDCheckpointConfig}}
            {{#distributed_amplitude}}
           --{{{name}}}_radiation.distributedAmplitude
            {{/distributed_amplitude}}
@@ -179,28 +190,9 @@ pypicongpu_output_with_newlines="
 {{/restartChunkSize}}
 {{#restartLoop}}--checkpoint.restart.loop {{{restartLoop}}}
 {{/restartLoop}}
-{{#openPMD}}
-  {{#openPMD.ext}}--checkpoint.openPMD.ext {{{openPMD.ext}}}
-  {{/openPMD.ext}}
-  {{#openPMD.json}}--checkpoint.openPMD.json {{{openPMD.json}}}
-  {{/openPMD.json}}
-  {{#openPMD.backendConfig}}--checkpoint.openPMD.backendConfig {{{openPMD.backendConfig}}}
-  {{/openPMD.backendConfig}}
-  {{#openPMD.infix}}--checkpoint.openPMD.infix {{{openPMD.infix}}}
-  {{/openPMD.infix}}
-  {{#openPMD.dataPreparationStrategy}}--checkpoint.openPMD.dataPreparationStrategy {{{openPMD.dataPreparationStrategy}}}
-  {{/openPMD.dataPreparationStrategy}}
-  {{#openPMD.jsonRestart}}--checkpoint.openPMD.jsonRestart {{{openPMD.jsonRestart}}}
-  {{/openPMD.jsonRestart}}
-  {{#openPMD.backendConfigRestart}}--checkpoint.openPMD.backendConfigRestart {{{openPMD.backendConfigRestart}}}
-  {{/openPMD.backendConfigRestart}}
-  {{#openPMD.toml}}--checkpoint.openPMD.toml {{{openPMD.toml}}}
-  {{/openPMD.toml}}
-  {{#openPMD.pluginConfig}}--checkpoint.openPMD.pluginConfig {{{openPMD.pluginConfig}}}
-  {{/openPMD.pluginConfig}}
-  {{#openPMD.particleIOChunkSize}}--checkpoint.openPMD.particleIOChunkSize {{{openPMD.particleIOChunkSize}}}
-  {{/openPMD.particleIOChunkSize}}
-{{/openPMD}}
+{{#openPMD_args}}
+  --checkpoint.openPMD.{{{name}}} {{{value}}}
+{{/openPMD_args}}
 {{/type_checkpoint}}
 
 {{#type_openPMD}}

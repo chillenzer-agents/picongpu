@@ -8,6 +8,7 @@ License: GPLv3+
 from functools import partial
 import numpy as np
 import sympy
+from picongpu.picmi.diagnostics.backend_config import OpenPMDConfig
 from picongpu.picmi.diagnostics.binning import (
     Binning,
     BinningAxis,
@@ -130,8 +131,7 @@ def position_binning_for(species, timestep):
         ],
         species=species,
         period=TS[:],
-        openPMDBackendConfig={"hdf5": {"dataset": {"chunks": "auto"}}},
-        openPMDExt="h5",
+        openPMD=OpenPMDConfig(backend_config={"hdf5": {"dataset": {"chunks": "auto"}}}, ext="h5"),
     )
     return [
         Binning(

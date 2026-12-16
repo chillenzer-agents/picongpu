@@ -7,7 +7,7 @@ License: GPLv3+
 
 from enum import Enum
 from operator import attrgetter, itemgetter
-from typing import Callable, Literal
+from typing import Callable, ClassVar, Literal
 
 from pydantic import (
     BaseModel,
@@ -18,6 +18,8 @@ from pydantic import (
 from sympy import Expr, Symbol
 from sympy.vector import CoordSys3D, Vector
 
+from picongpu.pypicongpu.output.openpmd_backend import OpenPMDBackendConfig
+from picongpu.pypicongpu.output.openpmd_plugin import OpenPMDConfig, backend_config_to_str
 from picongpu.pypicongpu.output.timestepspec import TimeStepSpec
 from picongpu.pypicongpu.rendering.pmaccprinter import PMAccPrinter
 from picongpu.pypicongpu.species import Species
@@ -203,30 +205,87 @@ class RadiationPluginConfig(BaseModel):
         description="Number of independent jobs used for the radiation calculation. This option is used to increase the utilization of the device by producing more independent work. This option enables accumulation of data in parallel into multiple temporary arrays, thereby increasing the utilization of the device by increasing the memory footprint. Default: 2",
     )
 
-    open_pmd_suffix: str = Field(
-        "_%T_0_0_0.h5",
-        description="This sets the suffix for openPMD filename extension and iteration expansion pattern. Default: '_%T_0_0_0.h5'",
+    openPMD: OpenPMDConfig | None = Field(
+        default=None,
+        description="Unified openPMD output configuration (``ext``, ``infix``, ``backend_config``).",
     )
 
-    open_pmd_checkpoint_extension: str = Field(
-        "h5",
-        description="Set filename extension for openPMD checkpoints. Default: 'h5'",
+    checkpoint_extension: str | None = Field(
+        default=None,
+        exclude=True,
+        description=(
+            "Extension for radiation openPMD checkpoints "
+            "(``--<species>_radiation.openPMDCheckpointExtension``). None omits the option."
+        ),
     )
 
-    open_pmd_config: str = Field(
-        "{}",
-        description="Give JSON/TOML configuration for initializing openPMD. Default: '{}' (no JSON/TOML configuration used)",
-    )
-
-    open_pmd_checkpoint_config: str = Field(
-        "{}",
-        description="Give JSON/TOML configuration for initializing openPMD checkpointing. Default: '{}' (no JSON/TOML configuration used)",
+    checkpoint_backend_config: OpenPMDBackendConfig | str | None = Field(
+        default=None,
+        exclude=True,
+        description=(
+            "openPMD backend configuration for radiation checkpoints "
+            "(``--<species>_radiation.openPMDCheckpointConfig``). None omits the option."
+        ),
     )
 
     distributed_amplitude: bool = Field(
         False,
         description="Activate the optional output of distributed amplitudes per MPI rank. in the openPMD output. Default: 0 (deactivated/no additional output)",
     )
+
+    #: openPMD options the radiation consumer supports.
+    OPENPMD_FIELDS: ClassVar[frozenset[str]] = frozenset({"ext", "infix", "backend_config"})
+
+    @field_validator("openPMD", mode="before")
+    @classmethod
+    def _coerce_openpmd(cls, value):
+        if isinstance(value, dict):
+            return OpenPMDConfig(**value)
+        return value
+
+    @field_validator("openPMD", mode="after")
+    @classmethod
+    def _validate_openpmd(cls, value):
+        if value is not None:
+            value.validate_for(cls)
+        return value
+
+    @field_validator("checkpoint_backend_config", mode="before")
+    @classmethod
+    def _normalise_checkpoint_backend_config(cls, value):
+        if value is None or isinstance(value, str):
+            return value
+        if isinstance(value, OpenPMDBackendConfig):
+            return None if not value.model_dump(mode="json") else value
+        if isinstance(value, dict) and not value:
+            return None
+        return value
+
+    def _consumer_openpmd(self) -> OpenPMDConfig:
+        # Without an explicit config, use the unified defaults: infix="_%06T"
+        # and ext=None (delegate to the C++ backend's default extension).
+        config = self.openPMD or OpenPMDConfig()
+        return config.for_consumer(RadiationPluginConfig, quiet=True)
+
+    @computed_field
+    def openPMDInfix(self) -> str | None:
+        return self._consumer_openpmd().infix + "_0_0_0"
+
+    @computed_field
+    def openPMDExtension(self) -> str | None:
+        return self._consumer_openpmd().ext
+
+    @computed_field
+    def openPMDCheckpointExtension(self) -> str | None:
+        return self.checkpoint_extension
+
+    @computed_field
+    def openPMDConfig(self) -> str | None:
+        return backend_config_to_str(self.openPMD.backend_config) if self.openPMD is not None else None
+
+    @computed_field
+    def openPMDCheckpointConfig(self) -> str | None:
+        return backend_config_to_str(self.checkpoint_backend_config)
 
 
 class RadiationPlugin(BaseModel):

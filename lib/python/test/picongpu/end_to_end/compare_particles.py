@@ -15,10 +15,11 @@ from picongpu.picmi.diagnostics import Binning, ParticleDump
 from picongpu.picmi.species import Species
 
 from .arbitrary_parameters import CELL_SIZE
+from .wildcard_resolution import resolve_wildcard_path
 
 
 def load_diagnostic_result(diagnostic, result_path):
-    path = Path(str(diagnostic.result_path(result_path)).replace("%06T", 6 * "0"))
+    path = resolve_wildcard_path(Path(str(diagnostic.result_path(result_path)).replace("%06T", 6 * "0")))
     if isinstance(diagnostic, ParticleDump):
         if isinstance(diagnostic.species, Species):
             return read_particles(path).loc(axis=0)[*diagnostic.species.name.split("_", maxsplit=1)]

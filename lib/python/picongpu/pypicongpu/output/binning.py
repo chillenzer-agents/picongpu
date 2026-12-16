@@ -57,7 +57,7 @@ class Binning(BaseModel):
     axes: list[BinningAxis]
     species: list[Species | FilteredSpecies]
     period: TimeStepSpec
-    openPMDBackendConfig: OpenPMDBackendConfig | None
+    openPMDBackendConfig: OpenPMDBackendConfig | str | None
     openPMDExtension: str | None = Field(alias="openPMDExt")
     openPMDInfix: str | None
     dumpPeriod: int
@@ -90,5 +90,7 @@ class Binning(BaseModel):
     def _serialize_openPMDBackendConfig(self, value) -> str | None:
         if value is None:
             return None
+        if isinstance(value, str):
+            return value or None
         config = value.model_dump(mode="json")
         return json.dumps(config) if config else None

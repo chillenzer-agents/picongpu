@@ -47,15 +47,15 @@ The imports used on this page:
 Output files
 ------------
 
-Each diagnostic's ``options`` (an ``OpenPMDConfig``)
-determines the file it writes to:
+Each diagnostic's ``openPMD`` (an ``OpenPMDConfig``; ``options=`` is kept as a
+deprecated alias) determines the file it writes to:
 
 * all openPMD files are written into ``simOutput/openPMD/``;
 * the full file name is ``<file><infix>.<ext>``,
-  with defaults ``infix="_%06T"`` (zero-padded iteration number)
-  and ``ext="bp5"`` (the BP5 backend, the fastest one available;
-  ``"h5"`` for HDF5 is also common);
-* diagnostics that share an *equal* ``options``
+  with default ``infix="_%06T"`` (zero-padded iteration number);
+  ``ext`` defaults to ``None``, which omits the option so that the C++ side uses
+  ``openPMD::getDefaultExtension()`` (the build-dependent default, usually BP5);
+* diagnostics that share an *equal* ``openPMD``
   (and therefore the same file)
   are grouped into a single openPMD plugin --
   in the example above, the particle dump, the electric field
@@ -84,15 +84,16 @@ It lists, per time step, which fields and particles are written:
 ----------------------------
 
 * ``file``:
-  the file name base (required);
+  the file name base (``None`` means the consumer default, ``"simData"`` for dumps);
   an absolute path writes outside of ``simOutput/openPMD/``.
 * ``infix``:
   inserted between file name and extension;
   the default ``"_%06T"`` makes each time step a separate file.
   Use ``infix=""`` to append to a single file (not recommended for parallel runs).
 * ``ext``:
-  the openPMD backend, ``"bp5"`` (default) or e.g. ``"h5"``.
-* ``range``:
+  the openPMD backend, e.g. ``"bp5"`` or ``"h5"``.
+  ``None`` (default) leaves the choice to ``openPMD::getDefaultExtension()``.
+* ``range`` (on the dump classes, not on ``OpenPMDConfig``):
   restrict the dumped region to a cell range
   (a ``RangeSpec`` with one entry per dimension;
   each entry is ``None`` (full extent), a single cell index
@@ -161,7 +162,7 @@ An explicit-but-empty ``OpenPMDBackendConfig()`` is normalised to
 no configuration at all, so the generated TOML stays free of a
 spurious empty ``backend_config`` key.
 
-The same model is accepted by the ``openPMDBackendConfig`` parameter of
-:class:`~picongpu.picmi.diagnostics.Binning`
+The same model is accepted via ``openPMD=OpenPMDConfig(backend_config=...)``
+by :class:`~picongpu.picmi.diagnostics.Binning`
 (see :ref:`binning`); there it is serialised to a JSON string for the
 binning plugin's own openPMD backend transport.

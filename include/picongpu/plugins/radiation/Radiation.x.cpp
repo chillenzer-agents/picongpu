@@ -144,7 +144,10 @@ namespace picongpu
                 static int const numberMeshRecords = 3;
 
                 std::optional<::openPMD::Series> m_series;
-                std::string openPMDSuffix = "_%T." + openPMD::getDefaultExtension(openPMD::ExtensionPreference::ADIOS);
+                /** Deprecated full suffix override. Empty means "derive from infix and extension". */
+                std::string openPMDSuffix;
+                std::string openPMDInfix = "_%06T_0_0_0";
+                std::string openPMDExtension = openPMD::getDefaultExtension();
                 std::string openPMDExtensionCheckpointing
                     = openPMD::getDefaultExtension(openPMD::ExtensionPreference::ADIOS);
                 std::string openPMDConfig = "{}";
@@ -229,10 +232,15 @@ namespace picongpu
                         po::value<int>(&numJobs)->default_value(2),
                         "Number of independent jobs used for the radiation calculation.")(
                         (pluginPrefix + ".openPMDSuffix").c_str(),
-                        po::value<std::string>(&openPMDSuffix)
-                            ->default_value(
-                                "_%T_0_0_0." + openPMD::getDefaultExtension(openPMD::ExtensionPreference::HDF5)),
-                        "Suffix for openPMD filename extension and iteration expansion pattern.")(
+                        po::value<std::string>(&openPMDSuffix),
+                        "DEPRECATED: complete openPMD file suffix (iteration pattern and extension). "
+                        "If set, it is used verbatim and openPMDInfix/openPMDExtension are ignored.")(
+                        (pluginPrefix + ".openPMDInfix").c_str(),
+                        po::value<std::string>(&openPMDInfix)->default_value("_%06T_0_0_0"),
+                        "Infix for the openPMD filename (iteration expansion pattern).")(
+                        (pluginPrefix + ".openPMDExtension").c_str(),
+                        po::value<std::string>(&openPMDExtension)->default_value(openPMD::getDefaultExtension()),
+                        "openPMD filename extension (without a leading dot).")(
                         (pluginPrefix + ".openPMDCheckpointExtension").c_str(),
                         po::value<std::string>(&openPMDExtensionCheckpointing)
                             ->default_value(openPMD::getDefaultExtension(openPMD::ExtensionPreference::HDF5)),
@@ -302,10 +310,9 @@ namespace picongpu
                         speciesName + std::string("_radRestart"),
                         WriteOpenPMDParams{
                             tmp,
-                            "_%T_0_0_0"
-                                + (*openPMDExtensionCheckpointing.begin() == '.'
-                                       ? openPMDExtensionCheckpointing
-                                       : '.' + openPMDExtensionCheckpointing),
+                            std::string{},
+                            "_%T_0_0_0",
+                            openPMDExtensionCheckpointing,
                             openPMDCheckpointConfig});
                 }
 
@@ -547,7 +554,7 @@ namespace picongpu
                         timeSumArray,
                         std::string("radiationOpenPMD/"),
                         speciesName + std::string("_radAmplitudes"),
-                        WriteOpenPMDParams{m_series, openPMDSuffix, openPMDConfig});
+                        WriteOpenPMDParams{m_series, openPMDSuffix, openPMDInfix, openPMDExtension, openPMDConfig});
                 }
 
                 /** perform all operations to get data from GPU to master */
@@ -671,6 +678,9 @@ namespace picongpu
                 {
                     // Series to be used, maybe already initialized
                     std::optional<::openPMD::Series>& series;
+                    // Deprecated complete suffix override; empty means derive from infix + extension
+                    std::string const& suffix;
+                    std::string const& infix;
                     std::string const& extension;
                     std::string const& jsonConfig;
                 };
@@ -689,15 +699,19 @@ namespace picongpu
                     std::string const& name,
                     WriteOpenPMDParams const& params)
                 {
-                    auto const& [series, extension, jsonConfig] = params;
+                    auto const& [series, suffix, infix, extension, jsonConfig] = params;
                     std::ostringstream filename;
-                    if(std::any_of(extension.begin(), extension.end(), [](char const c) { return c == '.'; }))
+                    if(!suffix.empty())
                     {
-                        filename << name << extension;
+                        // Deprecated full override: use verbatim.
+                        filename << name << suffix;
                     }
                     else
                     {
-                        filename << name << '.' << extension;
+                        std::string normalizedExtension = extension;
+                        if(!normalizedExtension.empty() && normalizedExtension.front() == '.')
+                            normalizedExtension.erase(normalizedExtension.begin());
+                        filename << name << infix << '.' << normalizedExtension;
                     }
 
                     if(!series.has_value())
